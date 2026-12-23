@@ -1,0 +1,20 @@
+// The real game, stepped by hand: tools/playtest.mjs clicks through menus, a bot drives, pictures are taken at chosen moments.
+import '../src/main.js';
+import { keyboardDriver } from './physics.scenarios.js';
+const sleep = ms => new Promise(r => setTimeout(r, ms)), P = window.__play = { errors: [], log: [] };
+addEventListener('error', e => P.errors.push(String(e.message))); addEventListener('unhandledrejection', e => P.errors.push(String(e.reason?.stack || e.reason)));
+const visible = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05 && !e.closest('[hidden],[inert]'); };
+P.ready = (async () => { while (!window.__ready && !window.__error) await sleep(60); if (window.__error) return; window.__manual = true; const g = window.__game, E = window.__engine, st = g.vehicle.state; let bot = null, inp = null; const full = E.render.bind(E), poll = g.input.poll.bind(g.input);
+  g.input.poll = dt => { const o = poll(dt); if (bot) { bot.t += dt; if (bot.D.drive(bot.t, bot.o, st, g.vehicle) === false) bot.end = true; Object.assign(o, { throttle: bot.o.throttle, brake: bot.o.brake, steer: bot.o.steer, handbrake: bot.o.handbrake || 0 }); } if (inp) Object.assign(o, inp); return o; };
+  Object.assign(P, {
+    /** advance the game; only the last frames are drawn, unless all = true */
+    async step(sec, { draw = 45, until } = {}) { const n = Math.round(sec * 60); let i = 0; for (; i < n; i++) { const last = n - i <= draw; E.render = last ? full : () => {}; g.frame(1 / 60); if (until && until()) { if (!last) { E.render = full; E.post.reset = true; for (let k = 0; k < draw; k++) { g.frame(1 / 600); if (k % 10 === 9) await sleep(0); } } break; } if (i % (last ? 8 : 240) === 0) await sleep(0); } E.render = full; E.gl.finish(); return +(i / 60).toFixed(2); },
+    click(text) { const all = [...document.querySelectorAll('#ui button, #ui [role=button], #ui [role=tab], #ui [role=radio], #ui [role=switch], #ui a, #ui input')].filter(visible), b = all.find(e => (e.textContent || e.value || '').trim().toLowerCase().startsWith(text.toLowerCase())) || all.find(e => ((e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '')).toLowerCase().includes(text.toLowerCase())); if (!b) return 'NOT FOUND: ' + text + ' | ' + all.map(e => (e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 28)).join(' / '); b.click(); return 'ok ' + (b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 50); },
+    key(code) { dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true })); dispatchEvent(new KeyboardEvent('keyup', { code, key: code, bubbles: true })); },
+    drive(o) { inp = o; },
+    bot(id, opt = {}) { if (!id) { bot = null; return; } const R = window.__world.layout.routes.find(r => r.id === id), l = R.line, N = l.n; let b = 0, d = 1e9; for (let i = 0; i < N; i++) { const e = Math.hypot(l.x[i] - st.pos[0], l.z[i] - st.pos[2]); if (e < d) { d = e; b = i; } } const lane = Array.from({ length: Math.floor(N * (opt.laps || 1.05)) }, (_, i) => { const k = (b + i) % N; return { x: l.x[k], z: l.z[k], dir: Math.atan2(l.tx[k], l.tz[k]), curve: l.curvature[k] }; }); bot = { D: keyboardDriver(lane, { grip: 0.55, brakeG: 0.45, top: 45, ...opt }), t: 0, o: { throttle: 0, brake: 0, steer: 0, handbrake: 0 } }; },
+    state() { return { mode: g.mode ?? g.state?.mode, kind: g.state?.kind, paused: g.state?.paused, count: g.state?.countdown, screen: document.querySelector('#ui [data-screen]:not([hidden])')?.dataset.screen, kmh: +(st.speed * 3.6).toFixed(1), pos: [...st.pos].map(v => +v.toFixed(1)), gear: st.gear, time: g.state?.race ? +g.state.race.time.toFixed(2) : null, next: g.state?.race?.next, drift: g.state?.drift ? { ...g.state.drift.state } : null, errors: P.errors.slice(0, 6) }; },
+    text() { return document.getElementById('ui').innerText.replace(/\s*\n\s*/g, ' | ').slice(0, 900); },
+  });
+  window.__playReady = true;
+})();

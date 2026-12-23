@@ -1,0 +1,19 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><link rel="icon" href="data:,"><title>Komorebi Klanglabor</title>
+<style>
+  body { margin: 0; background: #14191a; color: #dfe5e0; font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 24px 48px; display: grid; gap: 22px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0; } p { margin: 4px 0 0; color: #9fada6; }
+  canvas { width: 100%; height: 300px; border-radius: 8px; background: #0a0d0e; display: block; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 22px; }
+  label { display: grid; gap: 4px; color: #9fada6; } input[type=range] { width: 100%; accent-color: #8fb573; }
+  button, select { font: inherit; color: inherit; background: #243029; border: 1px solid #3a4a40; border-radius: 6px; padding: 7px 12px; cursor: pointer; } button:hover { background: #2f4036; } button.on { background: #8fb573; color: #10160f; }
+  output { font-variant-numeric: tabular-nums; color: #dfe5e0; }
+</style>
+<main>
+  <header><h1>Klanglabor</h1><p>W gibt Gas, S bremst, Leertaste lässt die Räder rutschen. Das Getriebe schaltet selbst.</p></header>
+  <canvas id="view" width="1080" height="300"></canvas>
+  <div class="row"><button id="start">Ton an</button><output id="read"></output></div>
+  <div class="grid" id="sliders"></div>
+  <div class="row" id="picks"></div>
+  <div class="row" id="shots"></div>
+</main><script type="module" src="/dev/audio.js"></script></html>

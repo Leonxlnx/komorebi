@@ -1,0 +1,83 @@
+// The timber bridge over the creek and the tea house at the meadow.
+import { noise3, shade } from './kit.js';
+import { L, PART } from './layers.js';
+import { leafTint } from './signs.js';
+
+const STONE = { layer: L.granite, tint: [0.84, 0.82, 0.78], age: 0, moss: 0.5 }, WOOD = { layer: L.board, tint: [0.56, 0.49, 0.42], age: 0.8, moss: 0.25 };
+const span = (n, f) => Array.from({ length: n }, (_, i) => f(n > 1 ? i / (n - 1) : 0.5));
+
+/** Bridge along local z. deck(z) is the height of the driven surface relative to the origin, water the height of the creek. */
+export function bridge(k, { w = 4.7, length = 21, water = -5.2, deck = z => -0.0025 * z * z, bed = () => water - 0.9 } = {}) {
+  k.coarse = true; const r = k.r, H = length / 2, fine = k.lod === 0, edge = w / 2 + 0.08, n = Math.round(length / (fine ? 0.245 : k.lod === 1 ? 0.7 : 2.1)), step = length / n, slope = z => Math.atan((deck(z + 0.2) - deck(z - 0.2)) / 0.4);
+  // cross planks, worn paler where the wheels run
+  for (let i = 0; i < n; i++) { const z = -H + (i + 0.5) * step, v = r.range(0.84, 1.16); k.with({ ...WOOD, tint: [0.60 * v, 0.53 * v, 0.455 * v], age: 0.95, moss: 0.16 }, () => k.at(r.gauss() * 0.012, deck(z) - 0.04 + r.range(-0.004, 0.001), z, -slope(z), 0, 0, () => k.at(0, 0, 0, 0, Math.PI / 2 + r.gauss() * 0.002, 0, () => k.beam(step - 0.008, 0.08, w + 0.42 + r.range(-0.05, 0.05), { bevel: 0.009, bend: 0.0006, twist: 0.002, seg: fine ? 2 : 1 })))); }
+  const N = fine ? 20 : k.lod === 1 ? 10 : 5, bar = (x, y0, y1, half, z0 = -H, z1 = H) => k.loft(N, t => { const z = z1 + (z0 - z1) * t, y = deck(z); return [[x + half, y + y0, z], [x - half, y + y0, z], [x - half, y + y1, z], [x + half, y + y1, z]]; }, { wear: 0.5 });
+  // soil and needles fill the gaps; open dark slits thinner than a pixel would shimmer
+  k.with({ ...WOOD, tint: [0.42, 0.37, 0.31], age: 0.6, moss: 0.3 }, () => bar(0, -0.05, -0.017, w / 2));
+  k.with(WOOD, () => { for (const x of [-w * 0.36, -w * 0.12, w * 0.12, w * 0.36]) bar(x, -0.50, -0.085, 0.14); });
+  k.with({ ...WOOD, tint: [0.62, 0.54, 0.46] }, () => { for (const s of [-1, 1]) { bar(s * edge, 0.0, 0.17, 0.10, -H - 0.1, H + 0.1); bar(s * edge, 0.92, 1.0, 0.075, -H - 0.3, H + 0.3); bar(s * edge, 0.53, 0.60, 0.035); bar(s * edge, 0.33, 0.39, 0.03); } });
+  // railing posts, the four corner posts are thicker and carry bronze onion caps
+  const posts = 11; for (const s of [-1, 1]) for (let i = 0; i < posts; i++) {
+    const z = -H + 0.12 + (length - 0.24) * i / (posts - 1), y = deck(z), big = i === 0 || i === posts - 1 || i === (posts - 1) / 2;
+    if (big) { k.with({ ...WOOD, layer: L.pole }, () => k.at(s * edge, y, z, 0, r() * 6, 0, () => k.lathe([[0.115, -0.55], [0.115, 1.2], [0.11, 1.22, 1], [0, 1.225]], 14))); k.with({ layer: L.metal, part: PART.metal, moss: 0.05 }, () => k.at(s * edge, y + 1.2, z, 0, 0, 0, () => k.lathe([[0.122, -0.03], [0.122, 0.07, 1], [0.08, 0.08], [0.072, 0.12], [0.112, 0.165], [0.122, 0.215], [0.10, 0.27], [0.04, 0.32], [0.012, 0.35], [0, 0.36]], 16))); }
+    else k.with(WOOD, () => k.at(s * edge, y + 0.32, z, -Math.PI / 2, 0, 0, () => k.beam(0.12, 0.12, 1.26, { bevel: 0.012, bend: 0 })));
+    if (k.lod < 2 && i % 2 === 0) k.with(WOOD, () => k.timber([s * (edge + 0.55), y - 0.13, z], [s * (edge + 0.05), y + 0.55, z], 0.075, 0.075, { bevel: 0.008, bend: 0 }));
+  }
+  // piers with caps and braces, stone abutments
+  for (const z of [-4.6, 4.6]) {
+    const top = deck(z) - 0.5, foot = bed(z) - 0.5; for (const x of [-w * 0.40, 0, w * 0.40]) k.with({ ...WOOD, layer: L.pole, tint: [0.42, 0.38, 0.33], moss: 0.6 }, () => { k.tube([[x * 1.16, foot, z], [x * 1.08, (foot + top) / 2, z], [x, top - 0.28, z]], () => 0.17, 14, { uvAround: 1 }); });
+    k.with(WOOD, () => { k.at(0, top - 0.15, z, 0, Math.PI / 2, 0, () => k.beam(0.34, 0.3, w + 0.9, { bevel: 0.02, bend: 0 })); for (const s of [-1, 1]) k.timber([s * w * 0.43, foot + (top - foot) * 0.35, z + s * 0.19], [-s * w * 0.38, top - 0.55, z + s * 0.19], 0.09, 0.2, { bevel: 0.012, bend: 0 }); k.at(0, foot + (top - foot) * 0.32, z, 0, Math.PI / 2, 0, () => k.beam(0.12, 0.2, w * 0.98, { bevel: 0.015 })); });
+  }
+  k.with(STONE, () => { for (const s of [-1, 1]) for (let row = 0; row < 5; row++) { const cols = 5 - (row & 1), bw = (w + 1.9) / cols; for (let i = 0; i < cols; i++) k.at(-(w + 1.9) / 2 + (i + 0.5) * bw + r.gauss() * 0.02, deck(s * H) - 0.26 - row * 0.44, s * (H + 0.12 - row * 0.05) + r.gauss() * 0.03, r.gauss() * 0.03, r.gauss() * 0.03, r.gauss() * 0.02, () => k.block(bw - 0.03, 0.43, 0.62, { bevel: 0.05, sub: 0.5, amp: 0.03, freq: 2.4, chips: 1, skip: s > 0 ? 'z+y-' : 'z-y-' })); } });
+  if (k.lod < 2) for (let i = 0; i < 44; i++) { const s = r.sign(), z = r.range(-H, H); k.cushion(s * (w / 2 - r.range(0.03, 0.16)), deck(z) + 0.002, z, r.range(0.05, 0.13), 0.022, { squash: 1.8 }); }
+  if (fine) for (let i = 0; i < 70; i++) { const s = r.sign(), z = r.range(-H, H); k.leaf(s * w / 2 * (1 - r() ** 2.2 * 0.95), deck(z) + 0.004, z, r.range(0.03, 0.05), leafTint(r)); }
+}
+
+/** Tea house: thatched hip roof, paper screens, plaster and dark posts, veranda, indigo curtain. Body 7.2 x 5.4 m, 4.1 m high. */
+export function teahouse(k) {
+  k.coarse = true; const r = k.r, fine = k.lod === 0, dark = { layer: L.board, tint: [0.33, 0.28, 0.235], age: 0.6, moss: 0.05 }, floor = { ...WOOD, tint: [0.58, 0.51, 0.43], age: 0.85, moss: 0.1 }, F = 0.52, T = 2.42;
+  const X = 3.05, Z0 = -2.35, Z1 = 1.35, VX = 3.45, VZ = 2.45, plaster = { layer: L.cloth, tint: [0.92, 0.82, 0.65], age: 0.9, moss: 0.08 };
+  const post = (x, z, y0, y1, s = 0.13) => k.with(dark, () => k.at(x, (y0 + y1) / 2, z, -Math.PI / 2, 0, 0, () => k.beam(s, s, y1 - y0, { bevel: 0.012, bend: 0.001 }))), bar = (x0, z0, x1, z1, y, h, d, b = dark) => k.with(b, () => k.timber([x0, y, z0], [x1, y, z1], d, h, { bevel: 0.01, bend: 0 }));
+  const sheet = (x, y, z, yaw, w, h, b, d = 0.05, o = {}) => k.with(b, () => k.at(x, y, z, 0, yaw, 0, () => k.plate([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], d, { bevel: 0, ...o })));
+  for (const x of [-X, -1.05, 0.95, X]) for (const z of [Z0, -0.5, Z1, VZ - 0.1]) { k.with(STONE, () => k.at(x, 0.02, z, 0, r() * 6, 0, () => k.lathe([[0.27, -0.7], [0.22, 0.03], [0.17, 0.075], [0, 0.08]], 11, { shape: a => 1 + 0.08 * noise3(Math.sin(a) * 1.4, Math.cos(a) * 1.4, x) }))); post(x, z, 0.07, z > Z1 ? T : z === -0.5 && Math.abs(x) < 2 ? F : T); }
+  for (const z of [Z0, Z1]) for (const x of [-2.05, 0, 2.0]) post(x, z, F, T, 0.10);
+  // skirt below the floor, floor beams, veranda boards
+  k.with({ ...dark, tint: [0.10, 0.085, 0.07] }, () => { sheet(0, 0.27, Z0 + 0.03, 0, X * 2, 0.5, k.b, 0.03); sheet(0, 0.27, Z1 - 0.3, 0, X * 2, 0.5, k.b, 0.03); for (const s of [-1, 1]) sheet(s * (X - 0.03), 0.27, (Z0 + Z1) / 2, Math.PI / 2, Z1 - Z0, 0.5, k.b, 0.03); });
+  bar(-VX, VZ - 0.06, VX, VZ - 0.06, F - 0.10, 0.15, 0.10); for (const s of [-1, 1]) bar(s * (VX - 0.05), Z1, s * (VX - 0.05), VZ, F - 0.10, 0.15, 0.10);
+  const nb = fine ? 7 : 3; for (let i = 0; i < nb; i++) k.with({ ...floor, tint: shade(floor.tint, r.range(0.88, 1.1)) }, () => k.at(0, F - 0.005, Z1 + 0.02 + (i + 0.5) * (VZ - Z1 + 0.04) / nb, 0, Math.PI / 2, 0, () => k.beam((VZ - Z1 + 0.04) / nb - 0.001, 0.04, VX * 2 + 0.1, { bevel: 0.003, bend: 0.0003, seg: fine ? 3 : 1 })));
+  // front: six paper screens in two tracks, transom above
+  const DH = 1.72, y0 = F + 0.05, W = (X * 2 - 0.13) / 6, paper = { layer: L.cloth, tint: [1.12, 1.06, 0.92], moss: 0, age: 0.7, part: PART.window };
+  const shoji = (x, y, z, yaw, w, h, nx, ny, foot = 0.34) => k.at(x, y, z, 0, yaw, 0, () => {
+    sheet(0, foot / 2, 0, 0, w, h - foot, paper, 0.004, { label: [-w * 0.8, (foot - h) * 0.8, w * 0.8, (h - foot) * 0.8], code: nx + ny * 16 });
+    k.with({ ...dark, tint: [0.44, 0.37, 0.30] }, () => { for (const s of [-1, 1]) { k.at(s * (w / 2 - 0.017), 0, 0, Math.PI / 2, 0, 0, () => k.beam(0.034, 0.036, h, { bevel: 0.004, bend: 0 })); k.at(0, s * (h / 2 - 0.022), 0, 0, Math.PI / 2, 0, () => k.beam(0.036, 0.044, w, { bevel: 0.004, bend: 0 })); } if (foot > 0) { k.at(0, -h / 2 + foot, 0, 0, Math.PI / 2, 0, () => k.beam(0.034, 0.036, w, { bevel: 0.004, bend: 0 })); k.at(0, -h / 2 + foot / 2, 0, 0, 0, 0, () => k.plate([[-w / 2, -foot / 2], [w / 2, -foot / 2], [w / 2, foot / 2], [-w / 2, foot / 2]], 0.014, { bevel: 0 })); }
+      if (k.lod < 2) { for (let i = 1; i < nx; i++) k.at(-w / 2 + w * i / nx, foot / 2, 0.009, Math.PI / 2, 0, 0, () => k.beam(0.009, 0.014, h - foot, { simple: true, bend: 0 })); for (let i = 1; i < ny; i++) k.at(0, -h / 2 + foot + (h - foot) * i / ny, 0.009, 0, Math.PI / 2, 0, () => k.beam(0.014, 0.009, w, { simple: true, bend: 0 })); } }); });
+  for (let i = 0; i < 6; i++) if (i !== 3) shoji(-X + 0.065 + (i + 0.5) * W, y0 + DH / 2, Z1 + (i & 1 ? 0.022 : -0.022), 0, W + 0.015, DH, 4, 7);
+  // the entrance stands open behind a split curtain, warm light inside
+  const ex = -X + 0.065 + 3.5 * W; sheet(ex, y0 + DH / 2, Z1 - 0.5, 0, W + 0.9, DH, { ...paper, tint: [0.9, 0.72, 0.48] }, 0.004, { label: [-0.7, -0.9, 0.7, 0.9] }); for (const s of [-1, 1]) sheet(ex + s * (W / 2 + 0.02), y0 + DH / 2, Z1 - 0.26, Math.PI / 2, 0.5, DH, dark, 0.02);
+  k.with({ layer: L.cloth, tint: [0.048, 0.066, 0.12], moss: 0, age: 0, part: PART.cloth }, () => { for (let i = 0; i < 3; i++) { const x0 = ex - W / 2 + 0.03 + i * (W - 0.06) / 3, ww = (W - 0.06) / 3 - 0.012, ph = r() * 6; for (const s of [1, -1]) k.grid(fine ? 6 : 2, fine ? 6 : 2, (u, v) => { const a = s > 0 ? u : 1 - u; return [x0 + a * ww, y0 + DH - 0.02 - (1 - v) * 0.62, Z1 + 0.06 + (1 - v) * 0.03 * Math.sin(a * 5 + ph) + s * 0.001]; }, (u, v) => [u * ww * 5, v * 3], { crease: 80, wear: (u, v) => (1 - v) * 0.9 }); } });
+  k.with({ layer: L.pole, tint: [1, 0.95, 0.7], moss: 0 }, () => k.tube([[ex - W / 2 - 0.05, y0 + DH - 0.02, Z1 + 0.06], [ex + W / 2 + 0.05, y0 + DH - 0.02, Z1 + 0.06]], () => 0.013, 8, { uvAround: 0.06 }));
+  bar(-X, Z1, X, Z1, F + 0.02, 0.07, 0.13); bar(-X, Z1, X, Z1, y0 + DH + 0.03, 0.07, 0.13); bar(-VX, VZ - 0.1, VX, VZ - 0.1, T - 0.02, 0.17, 0.13); for (const z of [Z0, Z1]) bar(-X - 0.2, z, X + 0.2, z, T - 0.02, 0.17, 0.14); for (const s of [-1, 1]) bar(s * X, Z0 - 0.2, s * X, VZ, T - 0.02, 0.17, 0.14);
+  sheet(0, T - 0.02 - 0.12, Z1 - 0.01, 0, X * 2, 0.2, plaster);
+  // plaster walls with a board plinth; the right wall has a round window
+  const wall = (x, z, yaw, w) => { sheet(x, (F + 0.62 + T) / 2, z, yaw, w, T - F - 0.62, plaster, 0.09); k.at(x, F + 0.3, z, 0, yaw, 0, () => k.with({ ...dark, tint: [0.42, 0.36, 0.30], age: 0.75 }, () => { const n = fine ? Math.round(w / 0.2) : 2; for (let i = 0; i < n; i++) k.at(-w / 2 + (i + 0.5) * w / n, 0, 0.03, -Math.PI / 2, 0, 0, () => k.beam(w / n - 0.004, 0.03, 0.64, { bevel: 0.003, bend: 0 })); k.at(0, 0.33, 0.045, 0, Math.PI / 2, 0, () => k.beam(0.05, 0.05, w, { bevel: 0.006, bend: 0 })); })); };
+  wall(0, Z0, Math.PI, X * 2); for (const s of [-1, 1]) { wall(s * X, (Z0 - 0.5) / 2, s * Math.PI / 2, -0.5 - Z0); wall(s * X, (Z1 - 0.5) / 2, s * Math.PI / 2, Z1 + 0.5); }
+  for (const s of [-1, 1]) k.at(s * (X + 0.052), F + 1.17, 0.42, 0, s * Math.PI / 2, 0, () => { const R = 0.46; k.with(paper, () => k.plate(span(33, t => [Math.cos(t * 6.2832) * R, Math.sin(t * 6.2832) * R]).slice(0, 32), 0.01, { bevel: 0, label: [-R * 1.6, -R * 1.6, R * 1.6, R * 1.6], code: 85 })); k.with(dark, () => { k.tube(span(fine ? 33 : 13, t => [Math.cos(t * 6.2832) * R, Math.sin(t * 6.2832) * R, 0.01]), () => 0.026, 6, { ends: [false, false] }); for (const q of [-0.6, -0.2, 0.2, 0.6]) { const l = 2 * R * Math.sqrt(1 - q * q); k.at(q * R, 0, 0.016, Math.PI / 2, 0, 0, () => k.beam(0.013, 0.014, l, { simple: true, bend: 0 })); k.at(0, q * R, 0.02, 0, Math.PI / 2, 0, () => k.beam(0.014, 0.013, l, { simple: true, bend: 0 })); } }); });
+  // back windows
+  for (const x of [-1.6, 1.5]) k.at(0, 0, 0, 0, 0, 0, () => shoji(x, F + 1.25, Z0 - 0.055, Math.PI, 1.1, 0.72, 5, 4, 0));
+  // thatch: rounded hips, thick trimmed eaves
+  const zc = (VZ + Z0) / 2, EX = X + 0.88, EZ = (VZ - Z0) / 2 + 0.72, nu = fine ? 64 : k.lod === 1 ? 28 : 16, nv = fine ? 12 : 4, sq = (a, p) => { const c = Math.cos(a), s = Math.sin(a); return [Math.sign(c) * Math.abs(c) ** p, Math.sign(s) * Math.abs(s) ** p]; };
+  const roof = (u, v, lift = 0) => { const a = -u * 2 * Math.PI, [cx, cz] = sq(a, 0.42), t = v, f = 1 - t, wav = 0.02 * noise3(cx * 5 + 3, t * 5, cz * 5) + 0.012 * noise3(cx * 17, t * 14, cz * 17), rx = 1.75 + (EX - 1.75) * f, rz = 0.02 + (EZ - 0.02) * f ** 1.04; return [cx * (rx + wav), 2.52 + 1.44 * t ** 0.94 + 0.16 * Math.sin(t * Math.PI) + wav * 1.5 + lift, zc + cz * (rz + wav)]; }, per = 2 * (EX + EZ) * 0.9 / 0.6;
+  const under = (u, v) => { const p = roof(u, v * 0.97); return [p[0] * 0.965, p[1] - 0.34 + 0.18 * v - (roof(u, 0)[1] - 2.52) * (1 - v), zc + (p[2] - zc) * 0.955]; };
+  // rafters of round poles below the thatch, shortened where the hips cut in
+  const nr = fine ? 13 : k.lod === 1 ? 7 : 0; for (let i = 0; i < nr; i++) for (const s of [-1, 1]) { const x = (X - 0.12) * (i / (nr - 1) * 2 - 1), t1 = Math.min(0.55, 1 - (Math.abs(x) + 0.2 - 1.75) / (EX - 1.75)), P = [0.05, t1].map(t => { const y = 2.52 + 1.44 * t ** 0.94 + 0.16 * Math.sin(t * Math.PI) - 0.40 + 0.18 * t; return [x, y, zc + s * (0.02 + (EZ - 0.02) * (1 - t) ** 1.04) * 0.95]; }); k.with({ ...dark, layer: L.pole, tint: [0.46, 0.40, 0.34] }, () => k.tube(P, () => 0.034, 7, { uvAround: 0.25 })); }
+  k.with({ layer: L.straw, tint: [0.62, 0.57, 0.51], moss: 0.40, age: 0 }, () => { k.grid(nu, nv, (u, v) => roof(u, v), (u, v) => [u * Math.round(per), v * 3.0 / 0.6], { crease: 70 });
+    k.with({ tint: [0.54, 0.47, 0.39], moss: 0.1 }, () => { k.grid(nu, 2, (u, v) => { const p = roof(u, 0), q = [p[0] * 0.965, 2.18, zc + (p[2] - zc) * 0.955]; return p.map((c, i) => q[i] + (c - q[i]) * v); }, (u, v) => [u * per * 1.6, v * 0.35 / 0.6], { crease: 60 }); k.grid(nu, fine ? 4 : 2, (u, v) => under(1 - u, v), (u, v) => [u * per, v * 5], { crease: 80 }); }); });
+  // ridge: bark roll held by crossed poles
+  const ry = 4.0; k.with({ layer: L.bark, tint: [0.62, 0.55, 0.48], moss: 0.8, age: 0 }, () => k.loft(fine ? 12 : 4, t => { const x = -1.98 + 3.96 * t, s = 1 + 0.03 * Math.sin(t * 9), y = ry - 0.04 + 0.05 * (t * 2 - 1) ** 2; return span(9, q => { const a = Math.PI * (1 + q); return [x, y - 0.12 + -Math.sin(a) * 0.23 * s, zc - Math.cos(a) * -0.36 * s]; }); }, { smooth: true })); 
+  for (let i = 0; i < 5; i++) { const x = -1.6 + 0.8 * i; for (const s of [-1, 1]) k.with({ ...WOOD, layer: L.pole }, () => k.timber([x, ry + 0.33, zc - s * 0.12], [x + r.gauss() * 0.02, ry - 0.42, zc + s * 0.62], 0.075, 0.075, { bevel: 0.02, bend: 0 })); } k.with({ ...WOOD, layer: L.pole, tint: [0.9, 0.86, 0.62] }, () => { for (const s of [-1, 1]) k.tube([[-2.1, ry - 0.0, zc + s * 0.33], [2.1, ry - 0.0, zc + s * 0.33]], () => 0.03, 8, { uvAround: 0.12 }); k.tube([[-2.15, ry + 0.2, zc], [2.15, ry + 0.2, zc]], () => 0.045, 9, { uvAround: 0.12 }); });
+  for (let i = 0; i < 30; i++) { const u = r(), v = r() ** 1.4 * 0.9, p = roof(u, v), q = roof(u, v + 0.02), a = Math.atan2(q[1] - p[1], Math.hypot(q[0] - p[0], q[2] - p[2])), yaw = Math.atan2(p[0] - q[0], p[2] - q[2]); k.at(...p, 0, yaw, 0, () => k.at(0, 0, 0, a, 0, 0, () => (i % 2 ? k.cushion(0, 0, 0, r.range(0.06, 0.20), r.range(0.016, 0.034)) : k.leaf(0, 0.02, 0, r.range(0.045, 0.065), leafTint(r))))); }
+  // stepping stone, water jar, paper lamp with the sign for tea
+  k.with(STONE, () => { k.at(ex, 0.13, VZ + 0.36, 0, 0.05, 0, () => k.block(1.1, 0.34, 0.5, { bevel: 0.06, sub: 0.2, amp: 0.02, freq: 4 })); for (const [x, z, s] of [[ex + 0.1, VZ + 1.05, 0.5], [ex - 0.2, VZ + 1.75, 0.46], [ex + 0.15, VZ + 2.4, 0.52]]) k.at(x, -0.01, z, 0, r() * 6, 0, () => k.lathe([[s * 0.6, -0.12], [s * 0.6, 0.03], [s * 0.54, 0.055], [0, 0.065]], 14, { shape: a => 1 + 0.14 * noise3(Math.sin(a) * 1.3, Math.cos(a) * 1.3, x * 9) })); });
+  k.with({ layer: L.granite, tint: [0.36, 0.29, 0.24], moss: 0.1 }, () => k.at(VX - 0.45, 0, VZ + 0.35, 0, 0, 0, () => k.lathe([[0.15, -0.02], [0.2, 0.05], [0.27, 0.24], [0.28, 0.38], [0.24, 0.50], [0.18, 0.54], [0.2, 0.575, 1], [0.17, 0.58, 1], [0.155, 0.5], [0, 0.49]], 22)));
+  k.at(ex + W / 2 + 0.42, F + 1.45, VZ - 0.1, 0, 0, 0, () => { k.with({ ...paper, tint: [1.4, 1.28, 1.0] }, () => k.lathe([[0.08, -0.24], [0.125, -0.21], [0.155, -0.1], [0.16, 0], [0.155, 0.1], [0.125, 0.21], [0.08, 0.24]], 20)); k.with(dark, () => { for (const y of [-0.255, 0.255]) k.at(0, y, 0, 0, 0, 0, () => k.lathe([[0.001, -0.02], [0.088, -0.02, 1], [0.088, 0.02, 1], [0.001, 0.02]], 14)); }); });
+}

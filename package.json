@@ -1,0 +1,17 @@
+{
+  "name": "komorebi",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node tools/serve.mjs --port 5175",
+    "build": "node tools/build.mjs"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "puppeteer-core": "^26.3.0",
+    "three": "^0.188.0"
+  },
+  "description": "A photoreal driving game in a Japanese forest. three.js, every mesh, texture and sound made in code.",
+  "license": "MIT"
+}
