@@ -42,13 +42,13 @@ export const MEDALS = { gold: 'Gold', silver: 'Silver', bronze: 'Bronze' };
 
 /** Defaults for the settings object. Percent values are 0..100, renderScale 50..100. */
 export const SETTINGS = {
-  quality: 'auto', renderScale: 100, motionBlur: 70,
+  version: 2, quality: 'auto', renderScale: 100, motionBlur: 70,
   cameraDistance: 'mid', cameraShake: 50,
   volumeEngine: 80, volumeForest: 70, volumeMusic: 40,
   steerHelp: 'light', gears: 'auto', units: 'kmh', language: 'en',
 };
 
-export const QUALITY = [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']];
+export const QUALITY = [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra'], ['max', 'Max']];
 
 // `keys` marks tips about keys, they are not shown on touch devices.
 export const TIPS = [

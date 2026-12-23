@@ -17,7 +17,7 @@ export function createGates(engine, layout) {
         vec2 p=(u-vec2(.5,.80))*vec2(.62,3.1)/.20; float c=smoothstep(1.02,.98,length(p)); float a=smoothstep(.02,-.02,length(vec2(abs(p.x)+.38,p.y))-.86)*step(.03,abs(p.x)); 
         float stripe=step(.93,u.y)+step(u.y,.05); vec3 col=mix(red,white,max(c*(1.-a),stripe)); if(st<-.5) col=mix(col,vec3(luma(col))*1.2,.75);
         float weave=vnoise(vec2(u.x*420.,u.y*2100.)); s.albedo=col*(.86+.22*weave); s.trans=s.albedo*.75; s.roughness=.9; s.sheen=.3; if(abs(st)<.5) s.emissive=col*(.55+.25*sin(uTime*3.)); }` });
-  const meshes = [[pole, wood], [arm, wood], [cloth, fabric]].map(([g, set]) => { const m = new THREE.Mesh(geo(g), set.main); m.userData = { mats: { main: set.main, pre: set.pre, shadow: set.shadow, probe: set.probe }, castShadow: true, inProbe: true, cascades: [0, 1] }; m.frustumCulled = false; engine.addMesh(m); return m; });
+  const meshes = [[pole, wood], [arm, wood], [cloth, fabric]].map(([g, set]) => { const m = new THREE.Mesh(geo(g), set.main); m.userData = { mats: set, castShadow: true, inProbe: true, cascades: [0, 1] }; m.frustumCulled = false; engine.addMesh(m); return m; });
   const api = {
     hide() { for (const m of meshes) { m.geometry.instanceCount = 0; m.visible = false; } },
     show(route) {

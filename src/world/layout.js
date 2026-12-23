@@ -119,7 +119,7 @@ export function createLayout(seed = 7, baked = null) {
     height, heightSize: WORLD + 1, heightAt, terrainAt, normalAt, surfaceDetail, deckAt,
     roads: roads.list, road: roads.byId, nearestRoad: roads.nearestRoad, SURFACE, routes,
     zones, zoneAt: zones.at, creek, bridge, island: props.island, stairs: props.stairs, masks,
-    ...plants, props: props.list, lanterns: props.lanterns,
+    ...plants, props: props.list, keep: props.keep, lanterns: props.lanterns,
     colliders, collide: colliders.collide, surfaceAt, surfaceTypes: names,
   };
 }

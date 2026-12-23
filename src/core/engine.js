@@ -1,4 +1,4 @@
-// Frame graph: scatter lists, shadows, reflection probe, depth prepass, AO, lit pass, transparents, air, temporal upsampling, blur, grade.
+// Frame graph: scatter lists, shadows, reflection probe, geometry, AO, light, car and sky, transparents, air, temporal upsampling, blur, grade.
 import * as THREE from 'three';
 import { G } from './globals.js';
 import { LAYER } from './layers.js';
@@ -10,22 +10,29 @@ import { Post } from './post.js';
 import { rt, Pass } from './pass.js';
 import { Scatter } from './scatter.js';
 import { applyMaterial, createMaterial } from './material.js';
+import { createLight, createUnpack } from './light.js';
 
+// scale: drawn pixels per side, the rest comes from earlier frames. pixels: most pixels of the finished picture. lod: how far every level of detail reaches.
+// grove: share of the extra undergrowth between the plants of the layout. litter: reach of the loose leaves. shadow: texels of the shadow maps per side.
 export const QUALITY = {
-  low:    { scale: 0.50, shadowTaps: 3, probeFaces: 1, probeRest: 2, probeSize: 96, lod: 0.55, volumetric: true, mb: true },
-  medium: { scale: 0.62, shadowTaps: 5, probeFaces: 1, probeRest: 1, probeSize: 128, lod: 0.68, volumetric: true, mb: true },
-  high:   { scale: 0.70, shadowTaps: 6, probeFaces: 1, probeRest: 1, probeSize: 192, lod: 1.0, volumetric: true, mb: true },
-  ultra:  { scale: 1.00, shadowTaps: 10, probeFaces: 2, probeRest: 1, probeSize: 256, lod: 1.5, volumetric: true, mb: true },
+  low:    { scale: 0.50, pixels: 1.5e6, shadowTaps: 4, probeFaces: 1, probeRest: 2, probeSize: 96, lod: 0.6, litter: 0.6, shadow: 1, grove: 0, relief: 0, volumetric: true, mb: true },
+  medium: { scale: 0.67, pixels: 2.1e6, shadowTaps: 6, probeFaces: 1, probeRest: 1, probeSize: 192, lod: 1.0, litter: 1.0, shadow: 1, grove: 0, relief: 10, volumetric: true, mb: true },
+  high:   { scale: 0.80, pixels: 8.3e6, shadowTaps: 10, probeFaces: 1, probeRest: 1, probeSize: 256, lod: 1.5, litter: 1.25, shadow: 1, grove: 0, relief: 18, volumetric: true, mb: true },
+  ultra:  { scale: 0.72, pixels: 8.3e6, shadowTaps: 10, probeFaces: 1, probeRest: 1, probeSize: 256, lod: 2.4, litter: 1.4, shadow: 1.5, grove: 0.5, relief: 18, volumetric: true, mb: true },
+  max:    { scale: 0.70, pixels: 8.3e6, shadowTaps: 12, probeFaces: 1, probeRest: 1, probeSize: 256, lod: 3.6, litter: 1.6, shadow: 2, grove: 1, relief: 22, volumetric: true, mb: true },
 };
+export const LEVELS = Object.keys(QUALITY);
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
 export class Engine {
   constructor(canvas, { quality = 'high' } = {}) {
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!new URLSearchParams(location.search).get('keep') });
     r.outputColorSpace = THREE.LinearSRGBColorSpace; r.toneMapping = THREE.NoToneMapping; r.autoClear = false; r.info.autoReset = false; r.setPixelRatio(1); r.sortObjects = true;
+    // Draw calls with the same program follow each other: changing it costs the driver more than the draw itself.
+    const rank = m => (m.rank ||= r.properties.get(m).currentProgram?.id || 0); r.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || rank(a.material) - rank(b.material) || a.material.id - b.material.id || a.z - b.z || a.id - b.id);
     this.gl = r.getContext(); this.quality = { ...QUALITY[quality], name: quality }; createMaterial.shadowTaps = this.quality.shadowTaps;
     this.scene = new THREE.Scene(); this.scene.matrixWorldAutoUpdate = false;
-    this.sky = new Sky(); this.skyvis = new SkyVisibility(); this.shadows = new Shadows(); this.probe = new Probe(this.quality.probeSize); this.post = new Post();
+    this.sky = new Sky(); this.skyvis = new SkyVisibility(); this.shadows = new Shadows(); this.probe = new Probe(this.quality.probeSize); this.post = new Post(); this.light = createLight(this.probe.uEnv, this.post.invViewProj); this.unpack = createUnpack(this.post.invViewProj); G.uTaps.value = this.quality.shadowTaps; this.shadows.setScale(this.quality.shadow);
     this.scatter = new Scatter(this); this.frame = 0; this.time = 0; this.meshes = []; this.timers = {}; this.pending = []; this.timing = false; this.timerExt = this.gl.getExtension('EXT_disjoint_timer_query_webgl2');
     this.beforeProbe = null; this.hideInProbe = [];
     G.uNoise.value = makeNoise(); this.setLanes(new Uint8Array([255]), 1); // no lanes yet
@@ -37,13 +44,16 @@ export class Engine {
   /** Registers a mesh that carries material sets from applyMaterial. */
   addMesh(mesh, parent = this.scene) {
     if (parent) parent.add(mesh);
-    mesh.traverse(o => { if (!o.isMesh || !o.userData.mats) return; const u = o.userData; if (u.mats.blend) { o.layers.set(LAYER.TRANSPARENT); this.meshes.push(o); return; } o.layers.set(u.only ?? LAYER.MAIN); if (u.castShadow) for (const i of u.cascades || [0, 1, 2]) o.layers.enable(LAYER.SHADOW0 + i); if (u.inProbe) o.layers.enable(LAYER.PROBE); this.meshes.push(o); });
+    mesh.traverse(o => { if (!o.isMesh || !o.userData.mats) return; const u = o.userData; if (u.mats.blend) { o.layers.set(LAYER.TRANSPARENT); this.meshes.push(o); return; } o.layers.set(u.only ?? (u.mats.deferred ? LAYER.PRE : LAYER.MAIN)); if (u.castShadow) for (const i of u.cascades || [0, 1, 2]) o.layers.enable(LAYER.SHADOW0 + i); if (u.inProbe) o.layers.enable(LAYER.PROBE); this.meshes.push(o); });
     mesh.updateMatrixWorld(true); return mesh;
   }
   add(geometry, set, flags) { const m = new THREE.Mesh(geometry, set.main); applyMaterial(m, set, flags); return this.addMesh(m); }
   addTransparent(obj) { obj.traverse(o => o.layers.set(LAYER.TRANSPARENT)); this.scene.add(obj); obj.updateMatrixWorld(true); return obj; }
+  /** Everything of a quality level that can change while the game runs. */
+  setLevel(name) { Object.assign(this.quality, QUALITY[name], { name }); G.uTaps.value = this.quality.shadowTaps; this.shadows.setScale(this.quality.shadow); this.shadows.force = true; this.onLevel?.(this.quality); }
   /** ground: { data: Float32Array n*n row-major in z, n, x0, z0, size } */
   setGround({ data, n, x0, z0, size }) {
+    this.ground = { data, n, x0, z0, size };
     const t = new THREE.DataTexture(data, n, n, THREE.RedFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; G.uGroundTex.value = t;
     const s = size / (n - 1); G.uGroundRect.value.set(x0 - s * 0.5, z0 - s * 0.5, size + s, size + s); // samples sit on texel centres
   }
@@ -54,19 +64,20 @@ export class Engine {
   sight(x, y, z, on) { G.uSight.value.set(x, y, z, on); }
   bakeVisibility(crowns) { for (let i = 5; i < crowns.length; i += 7) crowns[i] *= 0.5; /* light scatters from leaf to leaf, so a crown swallows less than its leaves cover */ this.skyvis.bake(this.renderer, crowns); this.skyBaked = true; this.shadows.force = true; this.probe.warm = 0; }
   resize(W, H, scale = this.quality.scale) {
-    this.W = W; this.H = H; const w = Math.max(64, Math.round(W * scale / 2) * 2), h = Math.max(64, Math.round(H * scale / 2) * 2); this.w = w; this.h = h;
+    this.W = W; this.H = H; const w = Math.max(64, Math.round(W * scale / 2) * 2), h = Math.max(64, Math.round(H * scale / 2) * 2); this.w = w; this.h = h; G.uMip.value = Math.max(-1, Math.min(0, Math.log2(h / H)));
     this.renderer.setSize(W, H, false);
-    this.depth?.dispose(); this.rPre?.dispose(); this.rMain?.dispose();
+    this.depth?.dispose(); this.rGeo?.dispose(); this.rPre?.dispose(); this.rLit?.dispose(); this.rMain?.dispose();
     this.depth = new THREE.DepthTexture(w, h, THREE.UnsignedIntType); const N = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
-    this.rPre = rt(w, h, { ...N, depthBuffer: true, depthTexture: this.depth }); this.rMain = rt(w, h, { depthBuffer: true, depthTexture: this.depth });
+    this.rGeo = rt(w, h, { ...N, type: THREE.UnsignedIntType, format: THREE.RGBAIntegerFormat, depthBuffer: true, depthTexture: this.depth }); this.rGeo.texture.internalFormat = 'RGBA32UI'; // see TARGETS in glsl.js
+    this.rPre = rt(w, h, N); this.rLit = rt(w, h); this.rMain = rt(w, h, { depthBuffer: true, depthTexture: this.depth }); this.rMain.texture = this.rLit.texture; this.renderer.initRenderTarget(this.rLit); this.renderer.initRenderTarget(this.rMain); /* both now: setting up the second one empties the shared picture */ // the car is drawn into the picture of the light pass, which itself has to read the depth
     G.uRes.value.set(w, h, 1 / w, 1 / h); this.post.resize(w, h, W, H); this.post.reset = true;
   }
   /** Hands every shader to the driver at once, so that its threads translate them side by side. Without this the first picture waits for one after the other. */
-  async warm(progress = () => {}) {
+  async warm(progress = () => {}, only) {
     const r = this.renderer, camera = new THREE.PerspectiveCamera(), stage = new THREE.Scene(), seen = new Set(), dot = new THREE.BufferGeometry(); dot.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
     const add = m => { if (!m?.isMaterial) return; const key = `${m.vertexShader}|${m.fragmentShader}|${JSON.stringify(m.defines || 0)}`; if (seen.has(key)) return; seen.add(key); const o = new THREE.Mesh(dot, m); o.frustumCulled = false; stage.add(o); };
-    this.scene.traverse(o => { if (!o.isMesh) return; for (const m of Object.values(o.userData.mats || {})) add(m); add(o.material); });
-    for (const owner of [this.post, this.late, this.probe, this.shadows]) for (const x of Object.values(owner || {})) if (x instanceof Pass) add(x.material);
+    const take = o => { if (!o.isMesh) return; for (const m of Object.values(o.userData.mats || {})) add(m); add(o.material); }; if (only) only.forEach(take); else this.scene.traverse(take);
+    if (!only) for (const owner of [this, this.post, this.late, this.probe, this.shadows]) for (const x of Object.values(owner || {})) if (x instanceof Pass) add(x.material);
     r.compile(stage, camera); const all = stage.children.map(o => r.properties.get(o.material).currentProgram).filter(Boolean), t0 = performance.now();
     for (;;) { const done = all.filter(p => p.isReady()).length; progress(done / Math.max(1, all.length)); if (done === all.length || performance.now() - t0 > 240000) break; await new Promise(f => setTimeout(f, 60)); }
     dot.dispose(); return all.length;
@@ -78,11 +89,12 @@ export class Engine {
   }
   _pass(kind) { for (const m of this.meshes) { const s = m.userData.mats; const x = s[kind]; if (x) m.material = x; } }
   _t(name, fn) {
+    (this.ran ??= {})[name] = this.frame;
     if (!this.timing || !this.timerExt) return fn();
     const gl = this.gl, q = gl.createQuery(); gl.beginQuery(this.timerExt.TIME_ELAPSED_EXT, q); fn(); gl.endQuery(this.timerExt.TIME_ELAPSED_EXT); this.pending.push([name, q]);
   }
   _collect() { const gl = this.gl; this.pending = this.pending.filter(([n, q]) => { if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) return true; const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6; gl.deleteQuery(q); const o = this.timers[n]; this.timers[n] = o === undefined ? ms : o * 0.92 + ms * 0.08; return false; }); }
-  get gpuMs() { return Object.values(this.timers).reduce((a, b) => a + b, 0); }
+  get gpuMs() { let s = 0; for (const n in this.timers) if (this.frame - (this.ran?.[n] ?? this.frame) < 30) s += this.timers[n]; return s; } // passes that no longer run do not count
 
   render(camera, dt) {
     const r = this.renderer, P = this.post, S = P.settings; r.info.reset(); if (this.pending.length) this._collect();
@@ -101,10 +113,12 @@ export class Engine {
     camera.projectionMatrix.elements[8] -= (2 * jx) / this.w; camera.projectionMatrix.elements[9] -= (2 * jy) / this.h; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     P.invProj.value.copy(camera.projectionMatrixInverse); P.proj.value.copy(camera.projectionMatrix); P.view.value.copy(camera.matrixWorldInverse); P.invViewProj.value.copy(camera.matrixWorld).multiply(camera.projectionMatrixInverse);
     const solid = this._seen(LAYER.MAIN, LAYER.PRE, LAYER.LIT); camera.layers.set(LAYER.MAIN); camera.layers.enable(LAYER.PRE);
-    this._t('pre', () => { this._pass('pre'); r.setRenderTarget(this.rPre); r.setClearColor(0, 0); r.clear(true, true, false); r.render(solid, camera); }); camera.layers.set(LAYER.MAIN); camera.layers.enable(LAYER.LIT);
+    this._t('geometry', () => { this._pass('pre'); r.setRenderTarget(this.rGeo); r.setClearColor(0, 0); r.clear(true, true, false); r.render(solid, camera); }); camera.layers.set(LAYER.MAIN); camera.layers.enable(LAYER.LIT);
+    this._t('unpack', () => { const u = this.unpack.u; u.tG.value = this.rGeo.texture; u.tDepth.value = this.depth; this.unpack.render(r, this.rPre); });
     G.uAOStrength.value = +S.ao;
     if (S.ao) this._t('ao', () => { const g = P.gtao.u; g.tDepth.value = this.depth; g.tPre.value = this.rPre.texture; g.uRadius.value = S.aoRadius; P.gtao.render(r, P.rAO); const b = P.aoBlur.u; b.tAO.value = P.rAO.texture; b.tDepth.value = this.depth; b.tPre.value = this.rPre.texture; P.aoBlur.render(r, P.rAO2); G.uAO.value = P.rAO2.texture; });
-    this._t('main', () => { this._pass('main'); r.setRenderTarget(this.rMain); r.clear(true, false, false); r.render(solid, camera); });
+    this._t('light', () => { const u = this.light.u; u.tG.value = this.rGeo.texture; u.tDepth.value = this.depth; r.setRenderTarget(this.rLit); r.clear(true, false, false); this.light.render(r, this.rLit); });
+    this._t('car', () => { this._pass('main'); r.setRenderTarget(this.rMain); r.render(solid, camera); });
     this._t('alpha', () => { camera.layers.set(LAYER.TRANSPARENT); r.render(this._seen(LAYER.TRANSPARENT), camera); camera.layers.set(LAYER.MAIN); });
 
     let src = this.rMain.texture;

@@ -11,7 +11,7 @@ import { LAYER_OF, LEAVES, PATTERN, TINTS } from './leaves.js';
 import { ON_MESH } from './mesh.js';
 import { MAPLE_WAY } from './surface.js';
 
-const CELL = 0.5, DENSE = 36, SPARSE = 8, REACH = 20, SPARSE_BELOW = 0.2, FADE = 7.6; // contact shade ends at FADE metres
+const CELL = 0.5, DENSE = 36, SPARSE = 8, REACH = 20, MOST = 1.6, SPARSE_BELOW = 0.2, FADE = 7.6; // contact shade ends at FADE metres
 // Leaf number n of N is drawn up to REACH * (1 - THIN * n / N) metres: the carpet thins out with distance, leaf by leaf.
 const THIN = 0.62;
 
@@ -55,8 +55,9 @@ void vertexObject(inout Vertex v){
 
 const ALPHA = 'float alphaAt(){ return mipAlpha(texture(tLeafC,vec3(vUV,vLayer)).a,vUV,vec2(256.)); }';
 const SURFACE = /* glsl */`
-void surface(inout Surface s){ vec4 c=texture(tLeafC,vec3(vUV,vLayer)), n=texture(tLeafN,vec3(vUV,vLayer)); vec3 N=normalize(vN); bool back=!gl_FrontFacing; if(back) N=-N;
-  float up=saturate(vLift/.034); s.albedo=c.rgb*vTint*(back?vec3(1.12,1.1,1.08):vec3(1.))*mix(.56,1.18,smoothstep(.05,.95,up)); // rims that curl up are dry and light, what lies on the soil is damp s.normal=cardNormal(vec2(n.r,1.-n.g),N,normalize(vTan.xyz),back?-.7:1.); s.roughness=.9; s.f0=.025;
+void surface(inout Surface s){ vec4 c=texture(tLeafC,vec3(vUV,vLayer),uMip), n=texture(tLeafN,vec3(vUV,vLayer),uMip); vec3 N=normalize(vN); bool back=!gl_FrontFacing; if(back) N=-N;
+  float up=saturate(vLift/.034); s.albedo=c.rgb*vTint*(back?vec3(1.12,1.1,1.08):vec3(1.))*mix(.56,1.18,smoothstep(.05,.95,up)); // rims that curl up are dry and light, what lies on the soil is damp
+  s.normal=cardNormal(vec2(n.r,1.-n.g),N,normalize(vTan.xyz),back?-.7:1.); s.roughness=.9; s.f0=.025;
   s.ao=mix(back?.24:.36,1.,up); }`; // no light through the blade: the core would treat it like a leaf deep in a crown
 
 // Soft darkness below each leaf. Multiplies what is already there, before the air pass.
@@ -79,15 +80,15 @@ function leaves(count, nu, nv) {
 export class Carpet {
   /** makeList: the draw list class of the debris. masks: uniforms { uMaskTex, uExtraTex, uWorld }. */
   constructor(engine, List, { heightAt, maskAt, half, leaves: atlas, masks }) {
-    Object.assign(this, { engine, heightAt, maskAt, half }); this.uReach = { value: REACH }; const n = this.side = Math.ceil(REACH * 1.25 / CELL) * 2 + 2; this.key = new Int32Array(n * n).fill(-1); this.kind = new Uint8Array(n * n); this.y = new Float32Array(n * n); this.m = {};
+    Object.assign(this, { engine, heightAt, maskAt, half }); this.uReach = { value: REACH }; const n = this.side = Math.ceil(REACH * MOST / CELL) * 2 + 2; this.key = new Int32Array(n * n).fill(-1); this.kind = new Uint8Array(n * n); this.y = new Float32Array(n * n); this.m = {};
     // levels: leaves drawn, quads per leaf, end of the range in metres
     const levels = { leaf: [DENSE, [[36, 4, 4, 2.4, 80], [36, 2, 3, 4.6, 130], [36, 2, 2, 7.6, 240], [24, 2, 1, 11.8, 420], [12, 2, 1, REACH, 1200]]], stray: [SPARSE, [[8, 4, 6, 3, 90], [8, 2, 3, 7.6, 300], [6, 2, 1, REACH, 1400]]] };
     this.kinds = Object.entries(levels).map(([name, [per, lods]]) => {
       const shared = { ...masks, uReach: this.uReach }, defines = { LEAVES_PER_CELL: per.toFixed(1) };
       const mat = createMaterial({ name, scatter: true, side: 'double', attrs: ['uv', 'color'], varyings: 'flat vec3 vTint; flat float vLayer; float vLift;', uniforms: { ...shared, tLeafC: { value: atlas.color }, tLeafN: { value: atlas.normal }, uTints: { value: Object.values(TINTS).map(t => new THREE.Vector3(...t)) } }, uniformsGLSL: 'precision highp sampler2DArray; uniform sampler2DArray tLeafC,tLeafN;', vertexDecl: `uniform vec3 uTints[${NAMES.length}]; ${LEAF}`, vertex: VERTEX, alpha: BAKE_GLSL + ALPHA, surface: SURFACE, defines: { POROUS: 1, RECEIVE_CAR_AO: 1, ...defines }, probe: false, shadow: false });
       let from = 0; const lists = lods.map(([count, nu, nv, to, cap], i) => {
-        const list = new List(cap), geometry = leaves(count, nu, nv); Object.assign(list, { from, to, tris: geometry.index.count / 3 }); from = to;
-        const mesh = applyMaterial(new THREE.Mesh(list.geometry(geometry)), mat, { probe: false, shadow: false }); mesh.frustumCulled = false; mesh.name = `debris:${name}:${i}`; engine.addMesh(mesh); list.meshes.push(mesh);
+        const list = new List(Math.ceil(cap * MOST ** 2 * 1.15)), geometry = leaves(count, nu, nv); Object.assign(list, { from, to, tris: geometry.index.count / 3 }); from = to;
+        const mesh = applyMaterial(new THREE.Mesh(list.geometry(geometry)), mat, { probe: false, shadow: false }); mesh.frustumCulled = false; mesh.name = `debris:${name}:${i}`; mesh.renderOrder = 6 + i; engine.addMesh(mesh); list.meshes.push(mesh);
         if (to <= FADE) list.meshes.push(this._contact(list, leaves(count, 1, 1), shared, defines)); return list; });
       return { name, lists, reach: REACH };
     });

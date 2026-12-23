@@ -44,14 +44,15 @@ export class TerrainTree {
     if (!inside) { this.box.min.set(x, lo - 0.1, z); this.box.max.set(x + size, hi + 0.1, z + size); if (!this.frustum.intersectsBox(this.box)) return; }
     if (level > 0) {
       const r = this.range * 2 ** (level - 1), dx = Math.max(x - c.x, 0, c.x - x - size), dz = Math.max(z - c.z, 0, c.z - z - size);
-      if (dx * dx + dz * dz < r * r) { for (let q = 0; q < 4; q++) this._node(level - 1, i * 2 + (q & 1), j * 2 + (q >> 1), false); return; }
+      if (dx * dx + dz * dz < r * r) { const near = (c.x > x + size / 2 ? 1 : 0) + (c.z > z + size / 2 ? 2 : 0); for (const f of [0, 1, 2, 3]) { const q = near ^ f; this._node(level - 1, i * 2 + (q & 1), j * 2 + (q >> 1), false); } return; } // near before far
     }
     if (this.n >= this.cap) return; const a = this.geometry.attributes.aNode.array, o = this.n++ * 4; a[o] = x; a[o + 1] = z; a[o + 2] = size; a[o + 3] = level; this.stats.perLevel[level]++;
   }
   update(camera, scale = 1) {
     this.cam = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld); this.m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); this.frustum.setFromProjectionMatrix(this.m4);
     this.uMorph.value.x = this.range = this.baseRange * Math.max(1, scale); this.n = 0; this.stats.perLevel.fill(0);
-    const s = this.bounds[this.top].s; for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) this._node(this.top, i, j, false);
+    const s = this.bounds[this.top].s, size = QUADS * CELL * 2 ** this.top, far = k => Math.hypot(this.ground.x0 + (k % s + 0.5) * size - this.cam.x, this.ground.z0 + (Math.floor(k / s) + 0.5) * size - this.cam.z); this.roots ??= Array.from({ length: s * s }, (_, k) => k);
+    for (const k of this.roots.sort((a, b) => far(a) - far(b))) this._node(this.top, k % s, Math.floor(k / s), false);
     const at = this.geometry.attributes.aNode; at.clearUpdateRanges(); at.addUpdateRange(0, this.n * 4); at.needsUpdate = true; this.geometry.instanceCount = this.n; this.stats.patches = this.n; this.stats.tris = this.n * QUADS * QUADS * 2;
   }
 }

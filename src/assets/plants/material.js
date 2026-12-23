@@ -83,11 +83,15 @@ void surface(inout Surface s){
   s.roughness=mix(rough,max(rough,.62),pow(1.-nv,3.)); // a pixel seen edge-on holds many directions
   s.trans=alb*vec3(1.22,1.2,.55)*uGloss.y*m.b*mix(.55,1.,vCol.g);
   // Undergrowth stands on the forest floor and gets the light that the crowns scatter down on it. The core lights every leaf like one deep inside a crown (.36 instead of 2.1 for the ground), so the rest is added here.
-  float open=saturate(vPlant.x); s.emissive=alb*s.ao*skyRadiance(vec3(0.,1.,0.))*(uLeafBounce*1.74*(1.-open*.6)*(.6+.4*n.y)+.22*(1.-open)*smoothstep(-.2,.9,n.y)*saturate(.3+open*3.));
-  // the same light mirrored: pale streaks on the outer fronds, from the small gaps between the crowns that the coarse visibility volume cannot hold
-  vec2 eb=envBRDF(s.roughness,nv); s.emissive+=skyRadiance(vec3(0.,1.,0.))*(.3*(1.-open*.7)*outer*s.ao*uMore.z*smoothstep(-.1,.7,reflect(-V,n).y))*(.04*eb.x+eb.y)*(back?.4:1.);
+  float open=saturate(vPlant.x); vec2 eb=envBRDF(s.roughness,nv); float mir=(.3*(1.-open*.7)*outer*s.ao*uMore.z*smoothstep(-.1,.7,reflect(-V,n).y))*(.04*eb.x+eb.y)*(back?.4:1.); // mir: the same light mirrored, pale streaks on the outer fronds, from the small gaps between the crowns that the coarse visibility volume cannot hold
+  #ifdef PASS_GBUF
+  gUnder=vec3(uGloss.y*m.b*mix(.55,1.,vCol.g),open,mir); // the light pass does the sum
+  #else
+  s.emissive=alb*s.ao*skyRadiance(vec3(0.,1.,0.))*(uLeafBounce*1.74*(1.-open*.6)*(.6+.4*n.y)+.22*(1.-open)*smoothstep(-.2,.9,n.y)*saturate(.3+open*3.));
+  s.emissive+=skyRadiance(vec3(0.,1.,0.))*mir;
   #ifdef RECEIVE_CAR_AO
   s.emissive*=carOcclusion(vWP,n);
+  #endif
   #endif
 }`;
 
@@ -97,7 +101,7 @@ export function plantMaterials(atlas) {
   /** shade / sun: colour multiplier for plants in the dark forest and in open light. odd: share of yellow-green plants. shine: mirror strength. wear: blotches and dirt. */
   return ({ name, shade = [0.86, 0.97, 1.04], sun = [1.12, 1.04, 0.8], leafVar = 0.35, plantVar = 0.3, roughness = 0.5, trans = 1, bump = 1, floor = 0.35, solid = 0.22, odd = 0, shine = 1, wear = 1, sway = 0.05, flutter = 0.012, hug = false, soft = false, last = false, shadow = true }) => createMaterial({
     name, scatter: true, side: 'double', attrs: ['uv', 'color', 'tangent'], probe: false, shadow, perKind: ['uTintA', 'uTintB', 'uGloss', 'uMove', 'uMore'],
-    defines: last ? { LAST_LOD: 1 } : {},
+    defines: { UNDERGROWTH: 1, ...(last ? { LAST_LOD: 1 } : {}) },
     uniforms: { ...shared, uTintA: v(new THREE.Vector4(...shade, leafVar)), uTintB: v(new THREE.Vector4(...sun, plantVar)), uGloss: v(new THREE.Vector4(roughness, trans, bump, floor)), uMove: v(new THREE.Vector4(sway, flutter, hug ? 1 : 0, soft ? 1 : 0)), uMore: v(new THREE.Vector4(solid, odd, shine, wear)) },
     uniformsGLSL: UNIFORMS, varyings: 'flat vec3 vPlant; float vThin;',
     vertexDecl: 'uniform highp sampler3D uSkyVis;',

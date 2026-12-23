@@ -6,6 +6,7 @@ import { LAYER } from '../../core/layers.js';
 import { applyMaterial, createMaterial } from '../../core/material.js';
 import { hash2, noise2, rng, smoothstep } from '../../core/rng.js';
 import { G } from '../../core/globals.js';
+import { Pool } from '../../core/pool.js';
 import { Carpet } from './carpet.js';
 import { ON_MESH } from './mesh.js';
 import { Builder, chip, stoneShape, placeShape, tube, twigPath } from './shapes.js';
@@ -76,11 +77,11 @@ function rootGeometry(seed, sides, rows) {
 
 /** Draw list: one instance buffer shared by the geometry and its contact quads. */
 class List {
-  constructor(cap) { this.cap = cap; this.data = new Float32Array(cap * 8); this.buf = new THREE.InstancedInterleavedBuffer(this.data, 8); this.buf.setUsage(THREE.DynamicDrawUsage); this.n = 0; this.geos = []; this.meshes = []; }
-  geometry(src) { const g = new THREE.InstancedBufferGeometry(); g.index = src.index; for (const k in src.attributes) g.setAttribute(k, src.attributes[k]); g.setAttribute('iA', new THREE.InterleavedBufferAttribute(this.buf, 4, 0)); g.setAttribute('iB', new THREE.InterleavedBufferAttribute(this.buf, 4, 4)); g.instanceCount = 0; this.geos.push(g); return g; }
+  constructor(cap) { this.cap = cap; this.data = new Float32Array(cap * 8); this.n = 0; this.geos = []; this.meshes = []; }
+  geometry(src) { const g = new THREE.InstancedBufferGeometry(); g.index = src.index; for (const k in src.attributes) g.setAttribute(k, src.attributes[k]); Pool.blank(g); this.geos.push(g); return g; }
   push(src, o) { if (this.n >= this.cap) return; const k = this.n++ * 8, d = this.data; for (let i = 0; i < 8; i++) d[k + i] = src[o + i]; }
   block(src, count) { const n = Math.min(count, this.cap - this.n); if (n <= 0) return; this.data.set(n * 8 === src.length ? src : src.subarray(0, n * 8), this.n * 8); this.n += n; }
-  end() { this.buf.clearUpdateRanges(); if (this.n) { this.buf.addUpdateRange(0, this.n * 8); this.buf.needsUpdate = true; } for (const g of this.geos) g.instanceCount = this.n; for (const m of this.meshes) m.visible = this.n > 0; }
+  end() { for (const g of this.geos) g.instanceCount = this.n; for (const m of this.meshes) m.visible = this.n > 0; }
 }
 
 export class Debris {
@@ -95,14 +96,14 @@ export class Debris {
     for (let i = 0; i < 3; i++) this._kind({ name: 'branch' + i, reach: 60, fade: 0.16, cap: [40, 260], lods: [[branchGeometry(410 + i * 7, 6, true), 14], [branchGeometry(410 + i * 7, 4, false), 60]], material: solid('debrisBranch', PLAIN_VERTEX, WOOD_SURFACE, 60, wood(1, 1, 0.022), true), contact: [0.16, 0.85, 0.5, 0], contactLods: 2, shadow: true });
     for (let i = 0; i < 2; i++) this._kind({ name: 'root' + i, reach: 42, fade: 0.16, cap: [40, 200], lods: [[rootGeometry(520 + i * 5, 7, 16), 13], [rootGeometry(520 + i * 5, 4, 8), 42]], material: solid('debrisRoot', PLAIN_VERTEX, WOOD_SURFACE, 42, wood(1.4, 0.8, 0.03), true), contact: [0.2, 1.05, 0.4, 0], contactLods: 2, shadow: true });
     this.id = Object.fromEntries(this.kinds.map((k, i) => [k.name, i])); this.reach = Math.max(...this.kinds.map(k => k.reach)); this.small = 15; this.placed = this.kinds.slice();
-    this.carpet = new Carpet(engine, List, { heightAt, maskAt, half, leaves, masks }); this.kinds.push(...this.carpet.kinds);
+    this.pool = new Pool(); this.carpet = new Carpet(engine, List, { heightAt, maskAt, half, leaves, masks }); this.kinds.push(...this.carpet.kinds);
   }
   _key(i, j) { return (i + 4096) * 8192 + j + 4096; }
   _kind(o) {
     let from = 0; const f = o.fade ?? 0; o.lists = o.lods.map(([geometry, to], i) => {
       const list = new List(o.cap[i]), last = i === o.lods.length - 1; list.range = new THREE.Vector4(i ? from * (1 - f) : -2, i ? from : -1, last ? 1e8 : to * (1 - f), last ? 1e9 : to); list.base = list.range.clone(); from = to; list.tris = geometry.index.count / 3;
       // Small pieces switch levels at once, a dithered fade would show as dots on them. Big ones fade.
-      const m = applyMaterial(new THREE.Mesh(list.geometry(geometry)), f ? o.material.withLod(list.range) : o.material, { probe: false, shadow: !!o.shadow }); m.userData.cascades = [0]; m.frustumCulled = false; m.name = `debris:${o.name}:${i}`; this.engine.addMesh(m); list.meshes.push(m);
+      const m = applyMaterial(new THREE.Mesh(list.geometry(geometry)), f ? o.material.withLod(list.range) : o.material, { probe: false, shadow: !!o.shadow }); m.userData.cascades = [0]; m.frustumCulled = false; m.name = `debris:${o.name}:${i}`; m.renderOrder = 6 + i; this.engine.addMesh(m); list.meshes.push(m);
       if (i < (o.contactLods ?? 0)) list.meshes.push(this._contact(list, o)); return list; });
     o.margin = o.fade ? 3 : 0.3; this.kinds.push(o);
   }
@@ -143,7 +144,7 @@ export class Debris {
     }
   }
   update(camera) {
-    const q = Math.min(1.25, Math.max(0.6, this.engine.quality.lod)), e = camera.matrixWorld.elements, cx = e[12], cy = e[13], cz = e[14], jump = Math.hypot(cx - this.last.x, cz - this.last.z) > 12; this.last.set(cx, cy, cz);
+    const q = this.engine.quality.litter, e = camera.matrixWorld.elements, cx = e[12], cy = e[13], cz = e[14], jump = Math.hypot(cx - this.last.x, cz - this.last.z) > 12; this.last.set(cx, cy, cz);
     this.m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); this.frustum.setFromProjectionMatrix(this.m4); this.frame = (this.frame || 0) + 1; let budget = jump ? 1e9 : 2;
     const ty = 1 / camera.projectionMatrix.elements[5], tx = 1 / camera.projectionMatrix.elements[0]; this.view = { x: -e[8], y: -e[9], z: -e[10], cos: 1 / Math.hypot(1, tx, ty) };
     for (const k of this.placed) for (const l of k.lists) { l.n = 0; if (l.base.x >= 0) { l.range.x = l.base.x * q; l.range.y = l.base.y * q; } if (l.base.w < 1e8) { l.range.z = l.base.z * q; l.range.w = l.base.w * q; } }
@@ -157,7 +158,7 @@ export class Debris {
       for (const set of near ? [t.big, t.near] : [t.big]) for (let k = 0; k < set.length; k++) if (set[k]) this._collect(this.kinds[k], set[k], low, high, cx, cy, cz);
     }
     this.carpet.update(cx, cy, cz, this.frustum.planes.slice(0, 4), q); // the side planes pass through the camera
-    let tris = 0, count = 0; for (const k of this.kinds) for (const l of k.lists) { l.end(); tris += l.n * l.tris; count += l.n; } this.stats.tris = tris; this.stats.instances = count;
+    let tris = 0, count = 0; for (const k of this.kinds) for (const l of k.lists) { l.end(); tris += l.n * l.tris; count += l.n; } this.pool.flush(this.kinds.flatMap(k => k.lists)); this.stats.tris = tris; this.stats.instances = count;
     if (this.tiles.size > KEEP * 2) for (const [k, t] of this.tiles) if (this.frame - t.used > 240) this.tiles.delete(k);
   }
   /** low, high: bounds of the distance to anything in the tile. */

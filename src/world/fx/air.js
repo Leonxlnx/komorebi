@@ -5,9 +5,9 @@ const MOTES = 1800, MIDGES = 160, FIREFLIES = 220;
 
 // Specks: dust, midges, fireflies. A fixed cloud around the camera that wraps at its borders. Every speck is a soft dot, drawn out along its way past the camera.
 const SPECK_VERTEX = /* glsl */`
-in vec3 position; uniform mat4 uShadowMat[3]; uniform sampler2D tMap; uniform vec4 uMapRect; uniform float uDust, uMidges, uFlies;
+in vec3 position; uniform mat4 uShadowMat[3]; uniform vec4 uShadowInfo[3], uShadowPx; uniform sampler2D tMap; uniform vec4 uMapRect; uniform float uDust, uMidges, uFlies;
 // The coarse volume says where sun gets in at all, the shadow map cuts the sharp shafts out of it. It can only be read per fragment.
-float sunAt(vec3 p,float coarse){ vec3 s=(uShadowMat[1]*vec4(p,1.)).xyz; if(any(greaterThan(abs(s-.5),vec3(.48)))) return coarse; vShaft=vec4(s.xy*vec2(1./3.,.5)+vec2(2./3.,0.),s.z-.002,1.); return min(coarse*1.6,1.); }
+float sunAt(vec3 p,float coarse){ vec3 s=(uShadowMat[1]*vec4(p,1.)).xyz; if(any(greaterThan(abs(s-.5),vec3(.48)))) return coarse; vShaft=vec4((s.xy*uShadowPx.w+uShadowInfo[1].xy)/uShadowPx.xy,s.z-.002,1.); return min(coarse*1.6,1.); }
 void main(){
   int id=gl_InstanceID; vec3 h=hash32(vec2(float(id),11.)), k=hash32(vec2(float(id),47.)); vP=position.xy; vGlow=vec4(0.); vSpot=vec4(0.); vShaft=vec4(0.); vMist=vec4(0.,0.,0.,1.); gl_Position=vec4(2.,2.,2.,1.);
   vec3 p, gone=uCamVel*uLate.z; float t=uTime, d, w; // w: radius in metres
@@ -38,7 +38,7 @@ uniform highp sampler2DShadow uShadowTex;
 void main(){
   float r2=dot(vP,vP); vec4 c=vGlow*exp(-r2*1.7);
   if(vSpot.w>0.){ // a small hard point, a wide faint halo, and its light on whatever stands next to it
-    c.rgb=(c.rgb+vGlow.rgb*(.055*exp(-r2*.16)+.006*exp(-r2*.04)))*seen(.05); vec3 d=uCam+vRay*(sceneMetres(ivec2(scenePixel()))/metres(gl_FragCoord.z))-vSpot.xyz; float q=dot(d,d); c.rgb+=vec3(.42,1.,.10)*vSpot.w*.0005*smoothstep(.30,0.,q)/(.02+q); }
+    c.rgb=(c.rgb+vGlow.rgb*(.055*exp(-r2*.16)+.006*exp(-r2*.04)))*seen(.05); vec3 d=uCam+vRay*(sceneMetres(ivec2(scenePixel()))/metres(gl_FragCoord.z))-vSpot.xyz; float q=dot(d,d); c.rgb+=vec3(.42,1.,.10)*vSpot.w*.0005*smoothstep(.30,0.,q)/(.02+q)*seen(.12); }
   else { c*=seen(.05); if(vShaft.w>.5) c.rgb*=.04+.96*textureLod(uShadowTex,vShaft.xyz,0.); }
   if(luma(c.rgb)+c.a<.0008) discard; o=throughMist(c); }`;
 

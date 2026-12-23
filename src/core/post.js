@@ -38,14 +38,14 @@ export class Post {
         o=vec4(s/w); }`, { ...this.shared, tAO: t(), tDepth: t(), tPre: t() });
 
     // light scattered by the air, marched through the sky visibility volume (gives shafts and dark forest interior)
-    const vol = { uVisTex: G.uVisTex, uSunVisTex: G.uSunVisTex, uGroundTex: G.uGroundTex, uVisRect: G.uVisRect, uGroundRect: G.uGroundRect, uVisH: G.uVisH, uSunDir: G.uSunDir, uSunCol: G.uSunCol, uCam: G.uCam, uFogDensity: G.uFogDensity, uFogHeight: G.uFogHeight, uFogCol: G.uFogCol, uFogBase: G.uFogBase, uShadowTex: G.uShadowTex, uShadowMat: G.uShadowMat };
-    this.volume = new Pass('volume', `uniform sampler2D tDepth,uGroundTex; uniform highp sampler3D uVisTex,uSunVisTex; uniform highp sampler2DShadow uShadowTex; uniform mat4 uInvViewProj,uShadowMat[3]; uniform vec4 uVisRect,uGroundRect; uniform float uVisH,uFrame,uFogDensity,uFogHeight,uFogBase; uniform vec3 uSunDir,uSunCol,uCam,uFogCol;
+    const vol = { uVisTex: G.uVisTex, uSunVisTex: G.uSunVisTex, uGroundTex: G.uGroundTex, uVisRect: G.uVisRect, uGroundRect: G.uGroundRect, uVisH: G.uVisH, uSunDir: G.uSunDir, uSunCol: G.uSunCol, uCam: G.uCam, uFogDensity: G.uFogDensity, uFogHeight: G.uFogHeight, uFogCol: G.uFogCol, uFogBase: G.uFogBase, uShadowTex: G.uShadowTex, uShadowMat: G.uShadowMat, uShadowInfo: G.uShadowInfo, uShadowPx: G.uShadowPx };
+    this.volume = new Pass('volume', `uniform sampler2D tDepth,uGroundTex; uniform highp sampler3D uVisTex,uSunVisTex; uniform highp sampler2DShadow uShadowTex; uniform mat4 uInvViewProj,uShadowMat[3]; uniform vec4 uVisRect,uGroundRect,uShadowInfo[3],uShadowPx; uniform float uVisH,uFrame,uFogDensity,uFogHeight,uFogBase; uniform vec3 uSunDir,uSunCol,uCam,uFogCol;
       void main(){ float d=textureLod(tDepth,uv,0.).r; vec4 q=uInvViewProj*vec4(vec3(uv,d)*2.-1.,1.); vec3 wp=q.xyz/q.w, rd=wp-uCam; float len=length(rd); rd/=len; if(d>=1.) len=900.; 
         float mu=dot(rd,uSunDir); float g=.62; float ph=.25/PI*(1.-g*g)/pow(1.+g*g-2.*g*mu,1.5)*.8+.25/PI*.2;
         float L=min(len,150.); const int N=18; float T=1.; vec3 S=vec3(0.); float j=fract(ign(gl_FragCoord.xy)+uFrame*.61803); float t0=0.;
         for(int i=0;i<N;i++){ float f=(float(i)+1.)/float(N); float t1=L*f*f; float dt=t1-t0; float t=t0+dt*j; vec3 p=uCam+rd*t; vec2 g2=(p.xz-uGroundRect.xy)/uGroundRect.zw; float h=max(p.y-textureLod(uGroundTex,g2,0.).r,0.);
           float den=uFogDensity*mix(.10,1.,smoothstep(6.,55.,t))*(.35+.65*exp(-h/uFogHeight*2.))*exp(-max(p.y-uFogBase,0.)/140.); vec3 vc=vec3((p.xz-uVisRect.xy)/uVisRect.zw,sqrt(saturate(h/uVisH))); float sv=textureLod(uSunVisTex,vc,0.).r; float av=textureLod(uVisTex,vc,0.).a*2.;
-          vec3 s1=(uShadowMat[1]*vec4(p,1.)).xyz; if(all(lessThan(abs(s1-.5),vec3(.48)))) sv=min(sv*1.6,1.)*textureLod(uShadowTex,vec3(clamp(s1.xy,.002,.998)*vec2(1./3.,.5)+vec2(2./3.,0.),s1.z-.002),0.);
+          vec3 s1=(uShadowMat[1]*vec4(p,1.)).xyz; if(all(lessThan(abs(s1-.5),vec3(.48)))) sv=min(sv*1.6,1.)*textureLod(uShadowTex,vec3((clamp(s1.xy,.002,.998)*uShadowPx.w+uShadowInfo[1].xy)/uShadowPx.xy,s1.z-.002),0.);
           vec3 e=uSunCol*ph*sv*2.2+uFogCol*(.06+.94*av); float a=1.-exp(-den*dt); S+=T*a*e; T*=1.-a; t0=t1; }
         if(len>L){ float a=1.-exp(-uFogDensity*.55*(len-L)*exp(-max(uCam.y+rd.y*L-uFogBase,0.)/140.)/(1.+max(rd.y,0.)*18.)); S+=T*a*(uFogCol+uSunCol*ph*.7); T*=1.-a; }
         o=vec4(S,T); }`, { ...this.shared, ...vol, tDepth: t() });

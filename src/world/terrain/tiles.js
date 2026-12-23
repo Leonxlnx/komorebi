@@ -233,7 +233,7 @@ export function* tileSteps(renderer, leaves, size = 1024) {
   const plane = prepareForBake(new THREE.PlaneGeometry(TILE, TILE, 220, 220).rotateX(-Math.PI / 2));
   // The relief of the base is made on the GPU; read it back coarsely, so the things in the pile rest on it.
   const probe = rt(CELLS, CELLS, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), buf = new Float32Array(CELLS * CELLS * 4), relief = new Pass('groundRelief', `${PNOISE} void main(){ o=vec4(lowH(uv)); }`, {});
-  const target = srgb => { const t = new THREE.WebGLArrayRenderTarget(size, size, n, { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false }), x = t.texture; x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; x.wrapS = x.wrapT = THREE.RepeatWrapping; x.anisotropy = srgb ? 4 : 2; return t; };
+  const target = srgb => { const t = new THREE.WebGLArrayRenderTarget(size, size, n, { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false }), x = t.texture; x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; x.wrapS = x.wrapT = THREE.RepeatWrapping; x.anisotropy = srgb ? 4 : 1; return t; };
   const color = target(true), detail = target(false), pack = new Pass('groundPack', PACK, { tC: { value: null }, tN: { value: null }, uDepth: { value: 1 }, uKind: { value: 0 }, uGrade: { value: new THREE.Vector3() } });
   for (let i = 0; i < n; i++) {
     const r = RECIPES[i], p = new Pile(500 + i * 13), b = r.base;

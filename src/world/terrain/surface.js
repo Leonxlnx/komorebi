@@ -11,7 +11,7 @@ const L = Object.fromEntries(Object.entries(GROUND).map(([k, v]) => [k, `${v}`])
 
 export const GROUND_UNIFORMS = /* glsl */`
 precision highp sampler2DArray;
-uniform sampler2DArray uGC,uGD,uMaskTex; uniform sampler2D uExtraTex,uMacro,uTrackTex; uniform vec4 uTrackRect,uWorld; uniform vec3 uProbePos;
+uniform sampler2DArray uGC,uGD,uMaskTex; uniform sampler2D uExtraTex,uMacro,uTrackTex; uniform vec4 uTrackRect,uWorld; uniform vec3 uProbePos; uniform vec2 uRelief;
 `;
 
 /** Fallen maple leaves on the Maple Lane, also used by the loose leaves in carpet.js. */
@@ -71,7 +71,7 @@ Pick hexPick(vec2 p,vec2 bend,float layer,vec2 gx,vec2 gy){
   return a; }
 // The tile is laid on from above or, on steep banks, from the side. Where two directions are equally good, the higher texel wins, so stones stay whole.
 Pick project(vec3 N,vec2 bend,float layer,float jit,inout vec3 Tu,inout vec3 Tv,out vec2 gx,out vec2 gy){
-  vec3 px=dFdx(vWP)/${(TILE / 0.45).toFixed(4)}, py=dFdy(vWP)/${(TILE / 0.45).toFixed(4)}; float fit[3]; fit[0]=N.y-.07+jit; fit[1]=abs(N.x); fit[2]=abs(N.z); int i=0,j=1; if(fit[1]>fit[0]){ i=1; j=0; } if(fit[2]>fit[i]){ j=i; i=2; } else if(fit[2]>fit[j]) j=2;
+  vec3 px=dFdx(vWP)/${(TILE / 0.7).toFixed(4)}, py=dFdy(vWP)/${(TILE / 0.7).toFixed(4)}; float fit[3]; fit[0]=N.y-.07+jit; fit[1]=abs(N.x); fit[2]=abs(N.z); int i=0,j=1; if(fit[1]>fit[0]){ i=1; j=0; } if(fit[2]>fit[i]){ j=i; i=2; } else if(fit[2]>fit[j]) j=2;
   Pick best; float hb=0., gap=fit[i]-fit[j];
   for(int k=0;k<2;k++){ int d=k==0?i:j; vec3 U=d==1?vec3(0.,sign(N.x),0.):vec3(1.,0.,0.), W=d==2?vec3(0.,sign(N.z),0.):vec3(0.,0.,-1.); vec2 a=vec2(dot(px,U),dot(px,W)),b=vec2(dot(py,U),dot(py,W));
     Pick p=hexPick(vec2(dot(vWP,U),dot(vWP,W))/${TILE.toFixed(2)},bend,layer,a,b); if(k==0&&gap>.10){ best=p; Tu=U; Tv=W; gx=a; gy=b; break; }
@@ -93,7 +93,7 @@ void surface(inout Surface s){
   // Steep banks: leaves slide off, soil and stones show, and the tile is laid on from the side so it does not stretch.
   float steep=smoothstep(.90,.70,N.y+(a.m3.r-.5)*.18); a.w[1]*=1.-steep*.75; a.w[2]*=1.-steep*.35; a.w[3]*=1.-steep*.55; a.w[7]*=1.-steep*.5; a.w[4]+=steep*.35; a.w[8]+=steep*(.25+.5*a.m2.g);
   ivec3 id; vec3 v; float rest; top3(a.w,id,v,rest); v.z*=smoothstep(20.,9.,dist); // far away two layers are enough, nobody can tell them apart
-  vec3 Tu,Tv; vec2 gx,gy; Pick k=project(N,(a.m4.rg-.5)*.22+(a.m3.gr-.5)*.25,float(id.x),(a.m4.r-.5)*.08,Tu,Tv,gx,gy); float sharp=mix(.65,1.,smoothstep(2.,6.,dist)); gx=k.rot*gx*sharp; gy=k.rot*gy*sharp; vec2 uv=k.uv;
+  vec3 Tu,Tv; vec2 gx,gy; Pick k=project(N,(a.m4.rg-.5)*.22+(a.m3.gr-.5)*.25,float(id.x),(a.m4.r-.5)*.08,Tu,Tv,gx,gy); float sharp=mix(.65,1.,smoothstep(2.,6.,dist))*exp2(uMip); gx=k.rot*gx*sharp; gy=k.rot*gy*sharp; vec2 uv=k.uv;
   if(a.core>.05&&dist<46.){ // the ruts are not in the mesh, light and shade show them
     vec2 m=(P-uWorld.xy)*uWorld.z; vec2 e=vec2(.45*uWorld.z,0.); vec2 d=vec2(texture(uMaskTex,vec3(m+e,0.)).b-texture(uMaskTex,vec3(m-e,0.)).b,texture(uMaskTex,vec3(m+e.yx,0.)).b-texture(uMaskTex,vec3(m-e.yx,0.)).b);
     N=normalize(N+vec3(d.x,0.,d.y)*.38*a.core*(1.-dist/46.)); }
@@ -103,10 +103,10 @@ void surface(inout Surface s){
     float near=max(max(t.x,t.y),max(t.z,t.w)); berm=saturate((near-a.press)*1.7-.25)*(1.-a.press); N=normalize(N+vec3(t.x-t.y,0.,t.z-t.w)*.42*(1.-dist/17.)); }
 
   // Relief near the camera: march the height of the leading layer. Fades out where two layers are equally strong and with distance.
-  float wall=0.; float relief=smoothstep(.02,.22,v.x-v.y)*(1.-smoothstep(RELIEF_DIST*.55,RELIEF_DIST,dist))*(1.-a.press*.6)*smoothstep(.10,.42,dot(V,N));
+  float wall=0.; float relief=smoothstep(.02,.22,v.x-v.y)*(1.-smoothstep(uRelief.x*.55,uRelief.x,dist))*(1.-a.press*.6)*smoothstep(.10,.42,dot(V,N));
   if(relief>.01){
     float vn=max(dot(V,N),.20), D=DEPTH[id.x]*relief/${TILE.toFixed(2)}; vec3 Vt=V-N*dot(V,N); vec2 dir=k.rot*vec2(dot(Vt,Tu),dot(Vt,Tv))/vn*D; float lay=float(id.x), lod=max(0.,.5*log2(max(dot(gx,gx),dot(gy,gy))*sq(float(textureSize(uGC,0).x)))-1.); const float piv=.55; // plain mip reads do for the march, only the final look-up is anisotropic
-    int n=int(mix(float(RELIEF_STEPS),6.,vn)); float st=1./float(n), t=st*fract(ign(gl_FragCoord.xy)+uFrame*.61803), pt=0., ph=1., skin=max(st*1.6,.10); bool hit=false;
+    int n=int(mix(uRelief.y,min(6.,uRelief.y),vn)); float st=1./float(n), t=st*fract(ign(gl_FragCoord.xy)+uFrame*.61803), pt=0., ph=1., skin=max(st*1.6,.10); bool hit=false;
     // Leaves are thin: a ray that is already well below an edge passes under it instead of smearing the edge downwards.
     for(int i=0;i<=n;i++){ float d=(1.-t)-textureLod(uGC,vec3(uv+dir*(1.-t-piv),lay),lod).a; if(d<=0.&&d>-skin){ t=mix(t,pt,saturate(-d/max(max(ph,0.)-d,1e-4))); hit=true; break; } pt=t; ph=d; t=min(t+st,1.); if(d<=-skin) wall=max(wall,.5); }
     wall*=relief; if(!hit) wall=max(wall,relief*.6);
@@ -114,9 +114,11 @@ void surface(inout Surface s){
   }
 
   // Three layers, weighted by mask strength plus height; the narrow band keeps whole leaves whole.
+  // Only the leading colour is read with the costly filter for flat angles. The other reads take one plain sample at the level such a filter would pick; the picture is averaged over time anyway.
+  float ga=dot(gx,gx), gb=dot(gy,gy), plain=max(0.,.5*log2(max(min(ga,gb),max(ga,gb)/16.)*sq(float(textureSize(uGC,0).x)))+.5);
   vec3 alb=vec3(0.); vec4 det=vec4(0.); float sum=0., top=-9., hgt=0.; vec3 sc; vec4 c[3]; float leafy=0.;
-  for(int i=0;i<3;i++){ c[i]=vec4(0.); if(v[i]>1e-3) c[i]=textureGrad(uGC,vec3(uv,float(id[i])),gx,gy); float dp=DEPTH[id[i]]; sc[i]=v[i]>1e-3?v[i]+(c[i].a-.5)*clamp(dp*9.,.18,.72)-(i==2?1.-smoothstep(0.,.1,v.z-rest):0.):-9.; top=max(top,sc[i]); }
-  for(int i=0;i<3;i++){ float band=id[i]==${L.moss}||id[i]==${L.grass}?.17:.07, b=max(0.,sc[i]-top+band)/band*(i==2?smoothstep(0.,.1,v.z-rest):1.)*step(1e-3,v[i]); if(b>0.){ vec4 d=textureGrad(uGD,vec3(uv,float(id[i])),gx,gy); alb+=c[i].rgb*b; det+=d*b; sum+=b; hgt+=c[i].a*b; leafy+=(id[i]>=1&&id[i]<=3)?b:0.; } }
+  for(int i=0;i<3;i++){ c[i]=vec4(0.); if(v[i]>1e-3) c[i]=i==0?textureGrad(uGC,vec3(uv,float(id[i])),gx,gy):textureLod(uGC,vec3(uv,float(id[i])),plain); float dp=DEPTH[id[i]]; sc[i]=v[i]>1e-3?v[i]+(c[i].a-.5)*clamp(dp*9.,.18,.72)-(i==2?1.-smoothstep(0.,.1,v.z-rest):0.):-9.; top=max(top,sc[i]); }
+  for(int i=0;i<3;i++){ float band=id[i]==${L.moss}||id[i]==${L.grass}?.17:.07, b=max(0.,sc[i]-top+band)/band*(i==2?smoothstep(0.,.1,v.z-rest):1.)*step(1e-3,v[i]); if(b>0.){ vec4 d=textureLod(uGD,vec3(uv,float(id[i])),plain); alb+=c[i].rgb*b; det+=d*b; sum+=b; hgt+=c[i].a*b; leafy+=(id[i]>=1&&id[i]<=3)?b:0.; } }
   sum=max(sum,1e-4); alb/=sum; det/=sum; hgt/=sum; leafy/=sum; float nv=saturate(dot(N,V)), ao=mix(det.b,1.,.55*pow(1.-nv,3.))*(1.-wall*.8), gloss=det.a; // a flat look hides the pits; rays that end inside a leaf edge look into the shade below it
 
   alb*=mix(1.,mix(.17,1.33,smoothstep(.12,.90,ao)),leafy*.62+.38); alb*=mix(vec3(.64,.615,.62),vec3(.83,.765,.67),leafy); // dirt and shade collect in the gaps
@@ -161,10 +163,10 @@ void surface(inout Surface s){
 }
 #endif`;
 
-/** Material for the terrain. near: relief range and steps from the quality level. */
-export function createGroundMaterial(uniforms, { reliefDist = 10, reliefSteps = 14, disc = false } = {}) {
+/** Material for the terrain. uRelief: reach in metres and steps of the relief, from the quality level. */
+export function createGroundMaterial(uniforms, { disc = false } = {}) {
   const vertex = disc
     ? 'float groundHeight(vec2 p); void vertexObject(inout Vertex v){ vec2 p=v.pos.xz+uProbePos.xz; float e=1.; v.nrm=normalize(vec3(groundHeight(p-vec2(e,0.))-groundHeight(p+vec2(e,0.)),2.*e,groundHeight(p-vec2(0.,e))-groundHeight(p+vec2(0.,e)))); v.pos=vec3(p.x,groundHeight(p),p.y); }'
     : 'void vertexObject(inout Vertex v){ v.pos=terrainPoint(v.nrm); }';
-  return createMaterial({ name: disc ? 'groundProbe' : 'ground', uniforms, uniformsGLSL: GROUND_UNIFORMS, vertexDecl: disc ? '' : NODE, vertex, surface: BAKE_GLSL + WEIGHTS + SURFACE, defines: { RECEIVE_CAR_AO: 1, RELIEF_DIST: reliefDist.toFixed(1), RELIEF_STEPS: reliefSteps }, shadow: false, probe: disc });
+  return createMaterial({ name: disc ? 'groundProbe' : 'ground', uniforms: { uRelief: { value: { x: 0.01, y: 1 } }, ...uniforms }, uniformsGLSL: GROUND_UNIFORMS, vertexDecl: disc ? '' : NODE, vertex, surface: BAKE_GLSL + WEIGHTS + SURFACE, defines: { RECEIVE_CAR_AO: 1, GROUND: 1 }, shadow: false, probe: disc });
 }

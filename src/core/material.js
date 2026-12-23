@@ -1,9 +1,11 @@
 // Material factory. One description yields the four program variants the pipeline needs:
-//   main   lit colour, reads the depth prepass          pre    depth + normal + motion vector
+//   main   everything the light pass needs to know about a surface, drawn once (see light.js)
 //   shadow depth only                                   probe  lit colour for the reflection cube, cheaper
+// Lacquer, metal and glass of the car need more than fits into the buffer: they are lit while they are drawn and get
+//   main   lit colour, reads the depth prepass          pre    depth + normal + motion vector
 import * as THREE from 'three';
 import { G } from './globals.js';
-import { COMMON, GLOBAL_UNIFORMS, WIND, LIGHTING } from './glsl.js';
+import { COMMON, GLOBAL_UNIFORMS, WIND, LIGHTING, SURFACE_OUT } from './glsl.js';
 
 const ATTR = /* glsl */`
 in vec3 position; in vec3 normal;
@@ -20,15 +22,19 @@ in vec4 tangent;
 in vec4 iA; // xyz, scale
 in vec4 iB; // yaw, lean x, lean z, seed 0..1
 #endif
-#ifdef KINDS
-in float aKind; // several kinds in one geometry: number of the kind this vertex belongs to, the instance says which one it wants in the whole part of its seed
-#endif
 uniform mat4 modelMatrix, viewMatrix, projectionMatrix; uniform mat4 uPrevModel; uniform highp sampler2D uGroundTex; uniform vec4 uLodRange; uniform sampler2D uLaneTex;
 `;
 const VARY = (io) => /* glsl */`
-${io} vec3 vWP; ${io} vec3 vN; ${io} float vRelH; ${io} vec2 vUV; ${io} vec4 vCol; ${io} vec4 vTan; flat ${io} float vSeed; flat ${io} float vFade;
+// The geometry pass draws millions of corners, and some cards send every value a corner hands on through main memory. So it hands on little:
+// where a pixel lies follows from its place on the screen and its depth.
+#ifdef PASS_GBUF
+vec3 vWP; ${io} vec3 vPrev; // place in the picture before: x, y, w
+#else
+${io} vec3 vWP;
+#endif
+${io} vec3 vN; ${io} float vRelH; ${io} vec2 vUV; ${io} vec4 vCol; ${io} vec4 vTan; flat ${io} float vSeed; flat ${io} float vFade;
 #ifdef PASS_PRE
-${io} vec4 vCur; ${io} vec4 vPrev;
+${io} vec3 vPrev;
 #endif
 #ifdef KINDS
 flat ${io} int vKind;
@@ -72,7 +78,7 @@ void main(){
   #ifdef SCATTER
     v.seed=iB.w;
     #ifdef KINDS
-    vKind=int(iB.w); v.seed=fract(iB.w); if(abs(aKind-floor(iB.w))>.5){ gl_Position=vec4(0.,0.,-2.,1.); return; }
+    vKind=int(iB.w); v.seed=fract(iB.w); // the whole part of the seed says which kind of a family this is
     #endif
     v.scale=iA.w; v.origin=iA.xyz;
     vertexObject(v);
@@ -100,8 +106,13 @@ void main(){
   #endif
   vWP=w0; vN=wn; vTan=vec4(wt,v.tan.w); vUV=v.uv; vCol=v.col; vSeed=v.seed;
   vRelH=w0.y-groundHeight(w0.xz);
-  #ifdef PASS_PRE
-    vCur=uViewProj*vec4(w0,1.); vPrev=uPrevViewProj*vec4(vertexWorld(wpPrev,v,uPrevTime),1.);
+  #if defined(PASS_PRE)||defined(PASS_GBUF)
+    #ifdef LOD_FADE
+      vec3 before=cd<18.?vertexWorld(wpPrev,v,uPrevTime):w0; // further away the wind moves a plant by less than a pixel between two pictures
+    #else
+      vec3 before=vertexWorld(wpPrev,v,uPrevTime);
+    #endif
+    vPrev=(uPrevViewProj*vec4(before,1.)).xyw;
   #endif
   gl_Position=projectionMatrix*viewMatrix*vec4(w0,1.);
 }`;
@@ -111,12 +122,21 @@ precision highp float; precision highp int; precision highp sampler2D; precision
 ${COMMON}${GLOBAL_UNIFORMS}
 ${VARY('in')}
 uniform mat4 viewMatrix;
-#if defined(PASS_MAIN)||defined(PASS_PROBE)
+#if defined(PASS_GBUF)||defined(PASS_PRE)
+uniform mat4 projectionMatrix;
+vec3 placeHere(){ vec2 n=gl_FragCoord.xy*uRes.zw*2.-1.; return vec3((n+projectionMatrix[2].xy)/vec2(projectionMatrix[0][0],projectionMatrix[1][1]),-1.)/gl_FragCoord.w*mat3(viewMatrix)+uCam; }
+vec2 motionHere(){ vec4 c=uViewProj*vec4(vWP,1.); return (c.xy/c.w-vPrev.xy/vPrev.z)*.5; }
+#endif
+#ifndef PASS_SHADOW
 ${LIGHTING}
 #endif
 ${d.uniformsGLSL}
 ${d.varyings.replace(/\b(flat\s+)?(vec[234]|float|int|mat3)\s+/g, m => m.includes('flat') ? 'flat in ' + m.replace(/flat\s+/, '') : 'in ' + m)}
+#if defined(PASS_GBUF)||defined(PASS_PRE)
+${SURFACE_OUT}
+#else
 layout(location=0) out highp vec4 oColor;
+#endif
 float ditherNoise(){ return fract(ign(gl_FragCoord.xy)+uFrame*.61803); }
 void clipAlpha(float a){ if(a<.5+(ditherNoise()-.5)*.55) discard; }
 #ifdef LANE_CLEAR
@@ -141,10 +161,13 @@ void clipFade(){
 #ifdef HAS_ALPHA
 ${d.alpha || ''}
 #endif
-#if defined(PASS_MAIN)||defined(PASS_PROBE)
+#if defined(PASS_MAIN)||defined(PASS_PROBE)||defined(PASS_GBUF)
 ${d.surface || ''}
 #endif
 void main(){
+  #ifdef PASS_GBUF
+  vWP=placeHere();
+  #endif
   #ifdef LANE_CLEAR
   if(vClear.x<vClear.y*(.82+.36*hash12(floor(vWP.xz*3.)))) discard;
   #endif
@@ -165,12 +188,14 @@ void main(){
   #if defined(PASS_SHADOW)
     oColor=vec4(1.);
   #elif defined(PASS_PRE)
-    vec2 vel=(vCur.xy/vCur.w-vPrev.xy/vPrev.w)*.5;
-    oColor=vec4(octEnc(N),vel);
+    writeNothing(N,motionHere());
   #else
     Surface s; s.albedo=vec3(.2); s.normal=N; s.roughness=.8; s.metallic=0.; s.f0=.04; s.ao=1.; s.trans=vec3(0.); s.clearcoat=0.; s.ccRough=.03; s.ccNormal=N; s.emissive=vec3(0.); s.sheen=0.; s.opacity=1.;
     surface(s);
     vec3 V=normalize(cameraPos()-vWP);
+    #ifdef PASS_GBUF
+    settle(s); writeSurface(s,motionHere());
+    #else
     #ifdef BLEND
     s.albedo*=s.opacity; vec3 c=shade(s,vWP,V,vRelH,gl_FragCoord.xy); oColor=vec4(c,max(s.opacity,.04+.96*pow(1.-saturate(dot(s.normal,V)),5.)));
     #else
@@ -179,6 +204,7 @@ void main(){
     oColor=min(max(oColor,vec4(0.)),vec4(6e4)); // a single broken pixel would grow into a black square on its way through the later passes
     #ifdef PASS_PROBE
     oColor.rgb=envPack(oColor.rgb);
+    #endif
     #endif
   #endif
 }`;
@@ -196,7 +222,7 @@ const named = new WeakMap(), idOf = x => { if (!named.has(x)) named.set(x, ++ids
  *   blend: true (glass: set s.opacity, reflections stay),
  *   laneClear: metres that twigs of a scattered plant keep free above the lanes (see Engine.setLanes),
  *   defines: { CLEARCOAT, ENV_IS_PROBE, POROUS, RECEIVE_CAR_AO, ... }, shadow: bool, probe: bool,
- * }) -> { main, pre, shadow, probe, withLod(range) }
+ * }) -> { main, pre, shadow, probe, deferred, withLod(range) }; deferred: main and pre are the same one, drawn in the geometry pass
  */
 export function createMaterial(o) {
   const d = { uniformsGLSL: '', vertexDecl: '', varyings: '', ...o };
@@ -231,10 +257,10 @@ export function createMaterial(o) {
   const own = o.perKind || [], family = o.scatter && { uniforms: o.uniforms, get key() { return (this._key ??= [vert, frag, JSON.stringify(defs), side, o.shadow, o.probe, o.shadowSide, ...Object.keys(o.uniforms || {}).filter(k => !own.includes(k)).map(k => k + idOf(o.uniforms[k]))].join('|')); },
     join: sets => createMaterial({ ...o, name: `${o.name}*${sets.length}`, defines: { ...o.defines, KINDS: sets.length }, uniforms: { ...o.uniforms, ...(own.length ? { uKinds: { value: Float32Array.from(sets.flatMap(s => own.flatMap(k => s.family.uniforms[k].value.toArray()))) } } : {}) },
       uniformsGLSL: (o.uniformsGLSL || '') + (own.length ? `\nuniform vec4 uKinds[${sets.length * own.length}];\n${own.map((k, i) => `#define ${k} uKinds[vKind*${own.length}+${i}]`).join('\n')}\n` : '') }) };
+  const deferred = !defs.ENV_IS_PROBE && !defs.CLEARCOAT;
   const build = lod => ({
-    name: id, lod,
-    main: make('MAIN', { depthFunc: THREE.LessEqualDepth, depthWrite: false }, lod),
-    pre: make('PRE', { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 3 }, lod),
+    name: id, lod, deferred,
+    ...(deferred ? (m => ({ main: m, pre: m }))(make('GBUF', {}, lod)) : { main: make('MAIN', { depthFunc: THREE.LessEqualDepth, depthWrite: false }, lod), pre: make('PRE', { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 3 }, lod) }),
     shadow: o.shadow === false ? null : make('SHADOW', { side: o.shadowSide ?? THREE.DoubleSide, colorWrite: false }),
     probe: o.probe === false ? null : make('PROBE', {}),
     withLod: range => build(range), family,
@@ -249,7 +275,7 @@ export function applyMaterial(mesh, set, flags = {}) {
   mesh.material = set.main;
   if (set.main.defines.DYNAMIC) {
     mesh.userData.prevMatrix = mesh.userData.prevMatrix || new THREE.Matrix4().copy(mesh.matrixWorld);
-    mesh.onBeforeRender = (r, s, c, g, mat) => { if (mat.uniforms?.uPrevModel && mat.defines.PASS_PRE) { mat.uniforms.uPrevModel.value = mesh.userData.prevMatrix; mat.uniformsNeedUpdate = true; } };
+    mesh.onBeforeRender = (r, s, c, g, mat) => { if (mat.uniforms?.uPrevModel && (mat.defines.PASS_PRE || mat.defines.PASS_GBUF)) { mat.uniforms.uPrevModel.value = mesh.userData.prevMatrix; mat.uniformsNeedUpdate = true; } };
   }
   return mesh;
 }

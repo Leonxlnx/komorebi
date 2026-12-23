@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { G } from './globals.js';
 import { Pass } from './pass.js';
-import { COMMON } from './glsl.js';
+import { COMMON, TARGETS } from './glsl.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const dir = (azDeg, elDeg) => { const a = azDeg * Math.PI / 180, e = elDeg * Math.PI / 180; return V(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)); };
@@ -44,7 +44,7 @@ export class Sky {
     const head = 'precision highp float; in vec3 vD; layout(location=0) out vec4 o; uniform vec3 uSunDir;' + COMMON;
     const main = new THREE.RawShaderMaterial({ ...base, name: 'sky:main', uniforms: this.u, fragmentShader: head + SKY_GLSL + 'void main(){ o=vec4(skyColor(normalize(vD),uSunDir),1.); }' });
     const probe = new THREE.RawShaderMaterial({ ...base, name: 'sky:probe', uniforms: this.u, fragmentShader: head + SKY_GLSL + 'void main(){ o=vec4(envPack(skyColor(normalize(vD),uSunDir)),1.); }' });
-    const pre = new THREE.RawShaderMaterial({ ...base, name: 'sky:pre', uniforms: { uSunDir: G.uSunDir, uViewProj: G.uViewProj, uPrevViewProj: G.uPrevViewProj }, fragmentShader: head + 'uniform mat4 uViewProj,uPrevViewProj; void main(){ vec4 a=uViewProj*vec4(vD,0.),b=uPrevViewProj*vec4(vD,0.); o=vec4(0.,0.,(a.xy/a.w-b.xy/b.w)*.5); }' });
+    const pre = new THREE.RawShaderMaterial({ ...base, name: 'sky:pre', uniforms: { uSunDir: G.uSunDir, uViewProj: G.uViewProj, uPrevViewProj: G.uPrevViewProj }, fragmentShader: 'precision highp float; precision highp int; in vec3 vD; uniform vec3 uSunDir;' + COMMON + TARGETS + 'uniform mat4 uViewProj,uPrevViewProj; void main(){ vec4 a=uViewProj*vec4(vD,0.),b=uPrevViewProj*vec4(vD,0.); writeNothing(vec3(0.,0.,1.),(a.xy/a.w-b.xy/b.w)*.5); }' });
     this.mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), main); this.mesh.frustumCulled = false; this.mesh.renderOrder = 1000; this.mesh.name = 'sky';
     this.mesh.userData = { mats: { main, pre, probe, shadow: null }, castShadow: false, inProbe: true };
   }

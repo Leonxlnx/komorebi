@@ -38,8 +38,11 @@ vec3 windOffset(vec3 wp, float bend, float flutter, float phase, float t){
   return o;
 }`;
 
-// Everything a fragment needs to be lit. Only for main and probe passes.
+// Everything a fragment needs to be lit. PASS_LIGHT: once per pixel for the whole picture, what differs between surfaces comes from the buffer.
 export const LIGHTING = /* glsl */`
+#ifdef PASS_LIGHT
+bool gLeaf=false, gCar=false, gGround=false; uniform samplerCube uEnvNear; uniform int uTaps;
+#endif
 uniform highp sampler2DShadow uShadowTex;
 uniform highp sampler3D uVisTex;
 uniform highp sampler3D uSunVisTex;
@@ -48,7 +51,7 @@ uniform sampler2D uAO;
 uniform sampler2D uNoise;
 uniform vec3 uSkySH[9];
 uniform mat4 uShadowMat[3];
-uniform vec4 uShadowInfo[3];
+uniform float uMip; uniform vec4 uShadowInfo[3]; uniform vec4 uShadowPx;
 uniform vec3 uHeadPos[2]; uniform vec3 uHeadDir, uHeadCol, uBrakePos, uBrakeCol;
 
 struct Surface {
@@ -62,7 +65,13 @@ struct Surface {
 };
 
 // The reflection cubes hold tone-compressed light, so that bright gaps between leaves blend smoothly instead of forming hard squares.
-vec3 envAt(vec3 d,float lod){ vec3 c=textureLod(uEnv,d,lod).rgb; return c/max(1.-max(c.r,max(c.g,c.b)),.004); }
+vec3 envAt(vec3 d,float lod){
+  #ifdef PASS_LIGHT
+  vec3 c=gGround?textureLod(uEnvNear,d,lod).rgb:textureLod(uEnv,d,lod).rgb;
+  #else
+  vec3 c=textureLod(uEnv,d,lod).rgb;
+  #endif
+  return c/max(1.-max(c.r,max(c.g,c.b)),.004); }
 vec3 skyRadiance(vec3 n){ // smooth sky radiance towards n
   return max(vec3(0.),uSkySH[0]*.282095+.488603*(uSkySH[1]*n.y+uSkySH[2]*n.z+uSkySH[3]*n.x)
    +1.092548*(uSkySH[4]*n.x*n.y+uSkySH[5]*n.y*n.z+uSkySH[7]*n.x*n.z)+uSkySH[6]*.315392*(3.*n.z*n.z-1.)+uSkySH[8]*.546274*(n.x*n.x-n.y*n.y));
@@ -78,15 +87,17 @@ float cascadeShadow(int i,vec3 p,vec3 n,float rot,float soft){
   vec4 info=uShadowInfo[i]; 
   float graze=i==0?1.-saturate(dot(n,uSunDir)):0.; // where the sun only brushes the body, one shadow texel covers a long piece of it
   vec3 q=(uShadowMat[i]*vec4(p+n*info.z*(1.6+3.4*graze),1.)).xyz;
-  float size=i==0?2048.:1024., r=max(soft/(info.z*size),.75/size); float s=0.;
+  float size=i==0?uShadowPx.z:uShadowPx.w, r=max(soft/(info.z*size),.75/size); float s=0.;
   float bias=(info.z*.7+soft*.55)*(1.+1.6*graze)/info.w;
-  #if defined(SCATTER)&&defined(HAS_ALPHA)
+  #if defined(PASS_LIGHT)
+  int N=gLeaf?(uTaps+1)/2:uTaps;
+  #elif defined(SCATTER)&&defined(HAS_ALPHA)
   const int N=(SHADOW_TAPS+1)/2; // the leaves are finer than the noise of fewer taps, and time averages it
   #else
   const int N=SHADOW_TAPS;
   #endif
   for(int k=0;k<N;k++){ float a=(float(k)+.5)/float(N), th=float(k)*2.39996+rot; vec2 o=vec2(cos(th),sin(th))*sqrt(a)*r;
-    vec2 uv=clamp(q.xy+o,1.5/size,1.-1.5/size); s+=texture(uShadowTex,vec3((uv*size+info.xy)/vec2(3072.,2048.),q.z-bias*(.35+sqrt(a)))); }
+    vec2 uv=clamp(q.xy+o,1.5/size,1.-1.5/size); s+=textureLod(uShadowTex,vec3((uv*size+info.xy)/uShadowPx.xy,q.z-bias*(.35+sqrt(a))),0.); }
   return s/float(N);
 }
 // Komorebi: gaps between leaves are too small for the shadow maps. Each one throws a soft round image of the sun, in loose groups that sway with the crowns.
@@ -150,22 +161,29 @@ vec3 headlights(vec3 wp,vec3 n,vec3 v,vec3 alb,float rough,vec3 trans){
   return sum;
 }
 
+// The last touch that does not depend on light: cleaner greens, and wetness that darkens and smooths porous surfaces.
+void settle(inout Surface s){
+  if(max(s.trans.r,s.trans.g)>.001&&s.albedo.g>s.albedo.r*.98) s.albedo*=vec3(1.,1.04,.92), s.trans*=vec3(1.,1.04,.92);
+  #ifdef POROUS
+  float wet=uWet*saturate(s.normal.y*.7+.4); s.albedo*=mix(1.,.55,wet); s.roughness=mix(s.roughness,min(s.roughness,.32),wet*.8);
+  #endif
+}
 vec3 shade(Surface s,vec3 wp,vec3 v,float relH,vec2 px){
-  if(max(s.trans.r,s.trans.g)>.001&&s.albedo.g>s.albedo.r*.98) s.albedo*=vec3(1.,1.04,.92), s.trans*=vec3(1.,1.04,.92); // measured against the video: living leaves are greener and cleaner
+  #ifndef PASS_LIGHT
+  settle(s);
+  #endif
   vec3 n=s.normal; float nv=saturate(dot(n,v));
   float calm=1.; // of the car only: how much of its gloss a pixel keeps where the surface turns away within that pixel
   #ifdef ENV_IS_PROBE
   { vec3 e=fwidth(n); calm=1./(1.+9.*max(dot(e,e)-.04,0.)); s.roughness=sqrt(sqrt(min(pow(s.roughness,4.)+min(dot(e,e)*.25,.10),1.))); } // edges thinner than a pixel would sparkle and break into dots
   #endif
   float sso=ssAO(px), ao=max(s.trans.r,max(s.trans.g,s.trans.b))>.001?s.ao*mix(1.,sso,.6):min(s.ao,sso); // leaf shade is already in the tree itself
-  #ifdef RECEIVE_CAR_AO
+  #if defined(PASS_LIGHT)
+  float car=gCar?carOcclusion(wp,n):1.;
+  #elif defined(RECEIVE_CAR_AO)
   float car=carOcclusion(wp,n);
   #else
   float car=1.;
-  #endif
-  // wetness darkens and smooths porous surfaces
-  #ifdef POROUS
-  float wet=uWet*saturate(n.y*.7+.4); s.albedo*=mix(1.,.55,wet); s.roughness=mix(s.roughness,min(s.roughness,.32),wet*.8);
   #endif
   vec4 vis=skyVisSH(wp+n*.25,relH+n.y*.25);
   vec3 f0=mix(vec3(s.f0),s.albedo,s.metallic), diff=s.albedo*(1.-s.metallic);
@@ -203,4 +221,41 @@ vec3 shade(Surface s,vec3 wp,vec3 v,float relH,vec2 px){
   #endif
   return col+s.emissive;
 }
+`;
+
+// What the geometry pass writes, 128 bits per pixel in ONE target. (With several targets Direct3D builds would translate every shader a second time at its first draw.)
+//   x motion   y albedo, occlusion   z normal 2 x 12 bits, roughness   w kind, flag and what this kind needs
+// kind: 0 sky and car (lit elsewhere), 1 plain (f0, metal, sheen), 2 leaf (light through it, f0), 3 glowing. flag: 1 receives contact shade of the car, 2 ground, 3 undergrowth
+// Undergrowth keeps numbers for its own formula (see light.js) instead of colours: light through the leaf, f0, how open the place is, mirrored light.
+export const TARGETS = /* glsl */`
+layout(location=0) out highp uvec4 oG;
+uint pack8(vec4 v){ uvec4 q=uvec4(saturate(v)*255.+.5); return q.x|(q.y<<8)|(q.z<<16)|(q.w<<24); }
+uint packN(vec3 n,float r){ uvec2 e=uvec2((octEnc(n)*.5+.5)*4095.+.5); return e.x|(e.y<<12)|(uint(saturate(r)*255.+.5)<<24); }
+void writeNothing(vec3 n,vec2 motion){ oG=uvec4(packHalf2x16(motion),0u,packN(n,0.),0u); }`;
+export const SURFACE_OUT = /* glsl */`${TARGETS}
+vec3 gUnder=vec3(0.);
+void writeSurface(Surface s,vec2 motion){
+  #if defined(UNDERGROWTH)
+  const uint flag=3u;
+  #elif defined(GROUND)
+  const uint flag=2u;
+  #elif defined(RECEIVE_CAR_AO)
+  const uint flag=1u;
+  #else
+  const uint flag=0u;
+  #endif
+  float d=(fract(ign(gl_FragCoord.xy)+uFrame*.61803)-.5)/255.; vec3 t=saturate(s.trans), e=max(s.emissive,0.); float glow=max(e.r,max(e.g,e.b)); uint k, w; // the noise hides the steps of eight bits
+  #ifdef UNDERGROWTH
+  k=2u; w=uint(saturate(gUnder.x/1.6)*127.+.5)|(uint(saturate(s.f0/.16)*31.+.5)<<7)|(uint(saturate(gUnder.y)*127.+.5)<<12)|(uint(saturate(sqrt(gUnder.z)+d*.5)*511.+.5)<<19);
+  #else
+  if(glow>1e-3){ k=3u; uvec3 q=uvec3(e/glow*63.+.5); w=q.x|(q.y<<6)|(q.z<<12)|(uint(clamp(log2(glow*1024.)/16.*511.+.5+d*255.,0.,511.))<<18)|(t.r+t.g>1e-5?1u<<27:0u); } // equal steps of two percent from very dim to very bright
+  else if(t.r+t.g>1e-5){ k=2u; uvec3 q=uvec3(saturate(sqrt(t)+d)*255.+.5); w=q.x|(q.y<<8)|(q.z<<16)|(uint(saturate(s.f0*8.)*15.+.5)<<24); }
+  else { k=1u; uvec3 q=uvec3(saturate(vec3(s.f0*8.,s.metallic,s.sheen))*255.+.5); w=q.x|(q.y<<8)|(q.z<<16); }
+  #endif
+  oG=uvec4(packHalf2x16(motion),pack8(vec4(sqrt(saturate(s.albedo))+d,s.ao)),packN(normalize(s.normal),max(s.roughness,.03)),w|(k<<30)|(flag<<28));
+}`;
+/** The way back, for the passes after the geometry. */
+export const SURFACE_IN = /* glsl */`uniform highp usampler2D tG;
+vec4 open8(uint v){ return vec4(uvec4(v,v>>8,v>>16,v>>24)&255u)/255.; }
+vec3 openN(uint v){ return octDec(vec2(uvec2(v,v>>12)&4095u)/4095.*2.-1.); }
 `;

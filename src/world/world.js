@@ -37,6 +37,20 @@ function forestFloor(L) {
   return o;
 }
 
+/** Small companions around the plants of the layout, so the forest floor closes: sprouts, floor ferns, tufts and herbs. -> [[variant, Float32Array]] */
+async function grove(L, terrain, pl) {
+  let t0 = performance.now(); const breathe = async () => { if (performance.now() - t0 > 7) { await new Promise(f => setTimeout(f, 0)); t0 = performance.now(); } };
+  const kept = new Map(), tile = (x, z) => Math.floor(x / 8) * 4096 + Math.floor(z / 8); // ground that benches, stairs, houses and stones need for themselves, per 8 m tile
+  for (const k of L.keep) for (let a = Math.min(k[0], k[2]) - k[4] - 8; a <= Math.max(k[0], k[2]) + k[4] + 8; a += 8) for (let b = Math.min(k[1], k[3]) - k[4] - 8; b <= Math.max(k[1], k[3]) + k[4] + 8; b += 8) { const t = tile(a, b); if (!kept.has(t)) kept.set(t, []); kept.get(t).push(k); }
+  const blocked = (x, z) => (kept.get(tile(x, z)) || []).some(([x0, z0, x1, z1, q]) => { const ex = x1 - x0, ez = z1 - z0, l2 = ex * ex + ez * ez, t = l2 ? Math.min(1, Math.max(0, ((x - x0) * ex + (z - z0) * ez) / l2)) : 0; return (x - x0 - ex * t) ** 2 + (z - z0 - ez * t) ** 2 < (q + 0.1) ** 2; });
+  const r = rng(417), m = {}, spot = {}, out = new Map(), pick = (...n) => [...pl.herb, ...pl.fern, ...pl.grass].filter(v => n.some(k => v.name.startsWith(k))), low = pick('herb-floor', 'herb-sprouts', 'herb-heart'), mid = pick('herb-upright', 'herb-hosta', 'fern-lady', 'fern-shield'), blade = pick('grass-lush', 'grass-sedge', 'grass-dry');
+  for (const [src, each, own] of [[L.ferns, 4, mid], [L.grass, 4, blade], [L.shrubs, 5, mid]]) for (let i = 0; i < src.count; i++) { if (i % 256 === 0) await breathe(); for (let k = 0; k < each; k++) {
+    const a = r() * 6.283, d = 0.35 + 2.1 * r() ** 0.7, x = src.x[i] + Math.cos(a) * d, z = src.z[i] + Math.sin(a) * d; terrain.debris.maskAt(x, z, m); if (m.edge < 0.45 || terrain.debris.waterAt(x, z) > 0.25 || (m.rock > 0.6 && r() < 0.8) || blocked(x, z) || ['water', 'asphalt', 'wood', 'rock'].includes(L.surfaceAt(x, z, spot).type)) continue;
+    const list = r() < 0.62 ? low : own; if (!list.length) continue; const v = list[Math.floor(r() * list.length)], s = r.range(0.55, 1.05); if (!out.has(v)) out.set(v, []); out.get(v).push([x, terrain.heightAt(x, z) - (v.sink || 0) * s, z, s, r() * 6.283, (r() - 0.5) * 0.14, (r() - 0.5) * 0.14, r()]);
+  } }
+  return [...out].map(([v, a]) => { for (let i = a.length - 1; i > 0; i--) { const k = Math.floor(r() * (i + 1)); [a[i], a[k]] = [a[k], a[i]]; } return [v, new Float32Array(a.flat())]; }); // shuffled, so that a part of a cell is an even sample of it
+}
+
 /** Distributes a list of placements over the variants of a species. fn(i) may return null to skip. */
 function spread(list, count, variants, fn) {
   const out = variants.map(() => []); for (let i = 0; i < count; i++) { const p = fn(i); if (!p) continue; const v = p.v ?? ((list.seed ? list.seed[i] : i) % variants.length); out[v].push(p.x, p.y, p.z, p.s, p.r, p.lx || 0, p.lz || 0, p.seed); }
@@ -77,6 +91,13 @@ export async function createWorld(engine, progress = () => {}) {
   fam('shrub', layout.shrubs, (k, i) => (k !== 'wall' ? shrub[k] : i % 6 === 0 ? shrub.wall : i % 2 ? shrub.aoki : null)); fam('fern', layout.ferns, k => fern[k]); fam('grass', layout.grass, k => blade[k]); fam('herb', forestFloor(layout), k => (k === 'moss' ? pl.moss : k === 'ivy' ? pl.ivy : pl.herb));
   fam('rock', layout.rocks, k => (k === 'boulder' ? rocks.boulder : k === 'pebble' ? rocks.pebbleGroup : rocks.rock)); const kinds = list => Object.groupBy(list, v => v.kind), stump = kinds(rocks.stump), root = kinds(rocks.root), branch = kinds(rocks.branch);
   fam('log', layout.logs, () => rocks.log); fam('stump', layout.stumps, k => stump[k]); fam('root', layout.roots, k => root[k]); fam('branch', layout.branches, k => branch[k]); engine.scatter.settle();
+  // Extra undergrowth of the two highest levels, planted when a level first asks for it. While the game runs this happens in small bites, and nothing shows before its shaders are ready.
+  const thicken = async (q, live = true) => {
+    if (!q.grove || thicken.done) return; thicken.done = engine.planting = true; const plan = await grove(layout, terrain, pl), S = engine.scatter, from = S.species.length;
+    S.collect(); plan.forEach(([v, a], k) => S.add({ name: `grove${k}`, ...v, instances: a, grove: true, shadow: null, hold: live })); for (const _ of S.families()) if (live) await new Promise(f => setTimeout(f, 0)); if (!live) { engine.planting = false; return; }
+    const fresh = S.species.slice(from); await engine.warm(undefined, fresh.flatMap(s => s.lists.flatMap(l => l.meshes))); for (const s of fresh) s.hold = false; engine.planting = false;
+  };
+  await thicken(engine.quality, false); engine.onLevel = q => { thicken(q); };
   props.place(layout.props, layout); createWater(engine, layout); createCascade(engine, layout, rocks.boulder);
   const gates = createGates(engine, layout), C = layout.creek, brook = { near: 0, x: 0, z: 0 };
   await step(0.93, 'Light between the leaves'); engine.bakeVisibility(new Float32Array(crowns));

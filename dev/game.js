@@ -43,7 +43,7 @@ window.__shot = async full => {
 };
 window.bench = async (s, k = 40) => { if (s) await window.__shot(s); E.timing = true; for (const x in E.timers) delete E.timers[x]; for (let i = 0; i < k; i++) { draw(); E.gl.flush(); await new Promise(f => setTimeout(f, 6)); } await new Promise(f => setTimeout(f, 200)); E._collect(); const o = {}; for (const x in E.timers) o[x] = +E.timers[x].toFixed(2); return { gpu: +E.gpuMs.toFixed(1), ...o, trisAll: E.renderer.info.render.triangles, trisMain: Math.round(E.scatter.stats.tris), inst: E.scatter.stats.instances, calls: E.renderer.info.render.calls, res: [E.w, E.h] }; };
 /** triangles per species in the last frame, main view */
-window.census = () => E.scatter.species.map(s => ({ name: s.name, n: s.n, t: Math.round(s.lists.reduce((a, l) => a + l.n * l.meshes.reduce((b, m) => b + (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3, 0), 0)), lod: s.lists.map(l => l.n).join('/') })).sort((a, b) => b.t - a.t).slice(0, 24);
+window.census = () => E.scatter.species.map(s => ({ name: s.name, n: s.n, t: Math.round(s.lists.reduce((a, l) => a + l.n * l.tris, 0)), lod: s.levels.map(v => v.lists.reduce((a, l) => a + l.n, 0)).join('/') })).sort((a, b) => b.t - a.t).slice(0, 24);
 /** The last frame of a shot straight from the canvas: does not need the compositor, which starves on a busy machine. */
 window.__grab = () => window.__png;
 window.__ready = true;

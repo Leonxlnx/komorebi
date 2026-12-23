@@ -37,9 +37,9 @@ export function createTerrain(engine, layout, baked = bakeAll(engine)) {
   const { leaves, tiles } = baked, own = { masks: maskTexture(layout.masks), extra: extraTexture(layout), macro: macroTexture() };
   const uniforms = { uGC: { value: tiles.color }, uGD: { value: tiles.detail }, uMaskTex: { value: own.masks }, uExtraTex: { value: own.extra }, uMacro: { value: own.macro }, uTrackTex: engine.trackTex, uTrackRect: engine.trackRect, uWorld: { value: new THREE.Vector4(-half, -half, 1 / layout.size, 0) }, uProbePos: { value: engine.probe.pos } };
 
-  const tree = new TerrainTree(ground), steps = { low: 0, medium: 7, high: 10, ultra: 18 }[q.name] ?? 10;
-  const mat = createGroundMaterial({ ...uniforms, uMorph: tree.uMorph, uEnv: engine.probe.uEnv }, { reliefDist: steps ? 9 : 0.01, reliefSteps: Math.max(steps, 1) });
-  const mesh = applyMaterial(new THREE.Mesh(tree.geometry), mat, { shadow: false, probe: false }); mesh.frustumCulled = false; mesh.name = 'terrain'; engine.addMesh(mesh);
+  const tree = new TerrainTree(ground), uRelief = { value: new THREE.Vector2() }; // reach in metres, steps
+  const mat = createGroundMaterial({ ...uniforms, uMorph: tree.uMorph, uEnv: engine.probe.uEnv, uRelief });
+  const mesh = applyMaterial(new THREE.Mesh(tree.geometry), mat, { shadow: false, probe: false }); mesh.frustumCulled = false; mesh.name = 'terrain'; mesh.renderOrder = 20; /* the most expensive surface comes last, so that nothing is computed below leaves and trunks */ engine.addMesh(mesh);
   // The reflection cube looks in all directions, so it gets its own coarse disc instead of the culled patches.
   const disc = applyMaterial(new THREE.Mesh(probeDisc()), createGroundMaterial(uniforms, { disc: true }), { shadow: false }); disc.frustumCulled = false; disc.name = 'terrainProbe'; engine.addMesh(disc); disc.layers.set(LAYER.PROBE);
 
@@ -48,7 +48,7 @@ export function createTerrain(engine, layout, baked = bakeAll(engine)) {
 
   return {
     ground, heightAt, leaves, tiles, uniforms, tree, debris, stats: { terrain: tree.stats, debris: debris.stats },
-    update(camera) { camera.updateMatrixWorld(); camera.updateProjectionMatrix(); tree.update(camera, engine.quality.lod); debris.update(camera); },
+    update(camera) { const n = engine.quality.relief; uRelief.value.set(n ? 9 : 0.01, Math.max(n, 1)); camera.updateMatrixWorld(); camera.updateProjectionMatrix(); tree.update(camera, engine.quality.lod); debris.update(camera); },
     dispose() {
       debris.dispose();
       for (const m of [mesh, disc]) { engine.scene.remove(m); engine.meshes.splice(engine.meshes.indexOf(m), 1); m.geometry.dispose(); for (const k of ['main', 'pre', 'probe']) m.userData.mats[k]?.dispose(); }

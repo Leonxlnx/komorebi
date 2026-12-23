@@ -39,7 +39,7 @@ export function barkMaterial(name, sp, tex) {
     void surface(inout Surface s){
       vec3 N=normalize(vN),P=vLP; float big=vnoise3(P*vec3(2.1,.7,2.1)),mid=vnoise3(P*vec3(9.,6.5,9.)+7.),fine=vnoise3(P*vec3(37.,29.,37.));
       vec3 q=vec3(vUV+vSeed*vec2(3.7,7.1),floor(vTan.w+.5)),q2=vec3(vUV*vec2(1.,.71)+vec2(.43,.27),q.z); float k=smoothstep(.42,.58,vnoise3(P*vec3(3.1,2.3,3.1)+9.)+(fine-.5)*.3); // two scales in patches hide the tile
-      vec4 c=mix(texture(uBark,q),texture(uBark,q2),k),m=mix(texture(uBarkN,q),texture(uBarkN,q2),k); s.normal=cardNormal(m.xy,N,normalize(vTan.xyz),1.);
+      vec4 c=mix(texture(uBark,q,uMip),texture(uBark,q2,uMip),k),m=mix(texture(uBarkN,q,uMip),texture(uBarkN,q2,uMip),k); s.normal=cardNormal(m.xy,N,normalize(vTan.xyz),1.);
       s.albedo=c.rgb*uBarkTint*mix(.6,1.35,big)*mix(.7,1.35,fract(vSeed*9.71)); s.roughness=.86;
       float run=vnoise3(vec3(N.xz*4.4,P.y*.3)+vSeed*31.),thread=vnoise3(vec3(N.xz*15.,P.y*.7)+3.); // rain runs down the same ways every time and leaves dark stripes
       s.albedo*=mix(1.,.4,smoothstep(.52,.74,run*.72+thread*.38)*uCrust.z);
@@ -74,9 +74,6 @@ export function leafMaterial(name, sp, cards) {
     uniformsGLSL: 'uniform sampler2DArray uCards,uCardsN; uniform sampler2D uGrain; uniform float uCardPx,uLeaves,uBend; uniform vec2 uGloss; uniform vec3 uTintLo,uTintHi,uAutumn,uGlow,uWood;',
     vertex: /* glsl */`${SWAY}
     void vertexObject(inout Vertex v){
-      #ifdef PASS_PRE
-      vec3 see=normalize(uCam-(iA.xyz+turn(v.pos)*iA.w)); if(v.tan.w>-.5) v.nrm=turnBack(normalize(turn(v.nrm)*.45+see));
-      #endif
     }
     vec3 vertexWorld(vec3 wp,Vertex v,float t){ float loose=v.tan.w<-.5?0.:v.uv.y; return wp+sway(wp,v.pos,v.scale,v.seed,v.col.z,t)+windOffset(wp,0.,loose*.022,v.col.w,t); }`,
     alpha: CARD_ALPHA,

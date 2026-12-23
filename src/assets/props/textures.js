@@ -151,7 +151,7 @@ function shingleLayer() {
 
 /** -> { color, normal, bytes } as sampler2DArray textures, layers as in layers.js */
 export function bakePropTextures(engine) {
-  const size = engine.quality.propTexture ?? { low: 512, medium: 512 }[engine.quality.name] ?? 1024, special = { [L.moss]: mossLayer, [L.straw]: strawLayer, [L.shingle]: shingleLayer };
+  const size = engine.quality.propTexture ?? { low: 512 }[engine.quality.name] ?? 1024, special = { [L.moss]: mossLayer, [L.straw]: strawLayer, [L.shingle]: shingleLayer };
   const t = bakeArray(engine.renderer, { width: size, height: size, layers: LAYERS, ss: 2, bleed: 0, wrap: true, layer: i => (special[i] ? special[i]() : flatLayer(i)) });
   return { ...t, size, bytes: Math.round(size * size * 4 * 2 * LAYERS * 4 / 3) };
 }

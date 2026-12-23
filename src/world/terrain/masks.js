@@ -20,7 +20,7 @@ export function groundSampler({ data, n, x0, z0, size }) {
   };
 }
 
-const finish = (t, { repeat = false, aniso = 4 } = {}) => { t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = aniso; t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t; };
+const finish = (t, { repeat = false, aniso = 1 } = {}) => { t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = aniso; t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t; };
 
 /** Array texture: layer 0 roadmap, layer 1 groundmap. */
 export function maskTexture({ size, roadmap, groundmap }) {

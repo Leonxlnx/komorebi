@@ -17,7 +17,7 @@ three.js 0.188 is only the WebGL 2 base, everything on top is made here.
 - Page skeleton: `<!doctype html><link rel="icon" href="data:,"><body style="margin:0"><script type="module" src="/dev/<x>.js"></script>`. The server bundles .js files below /src and /dev on the fly.
 
 ## Render core (src/core)
-Own forward pipeline in WebGL2: shadow cascades, live reflection cube at the car, depth prepass, GTAO, lit pass, air, temporal upsampling, motion blur, bloom, grade.
+Own pipeline in WebGL2: shadow cascades, live reflection cube at the car, one geometry pass that writes what a surface is made of, GTAO, one light pass for the whole picture, car lacquer and glass lit while they are drawn, air, temporal upsampling, motion blur, bloom, grade.
 Light comes from a sky visibility volume (2 m grid): bright lane, dark forest interior. Materials never contain light code, they describe surfaces.
 
 `createMaterial({...})` in src/core/material.js (read the comment there) returns a set { main, pre, shadow, probe, withLod }. Attach with `applyMaterial(mesh, set, { shadow, probe })` + `engine.addMesh(mesh)`, or `engine.add(geometry, set)`.
@@ -29,13 +29,13 @@ Light comes from a sky visibility volume (2 m grid): bright lane, dark forest in
 - GLSL helpers: hash11 hash12 hash22 hash32 hash13 vnoise vnoise3 fbm octEnc octDec srgb luma saturate sq.
 - Max 7 own samplers per material. Prefer sampler2DArray.
 
-`engine.scatter.add({ name, instances, radius, height, lods, fade, shadow: { lods: [1,2,2] }, probe: { lod, dist }, cap })` draws many instances with LOD cross fades. instances = Float32Array with 8 numbers each: x, y, z, scale, yaw, leanX, leanZ, seed. lods = [{ parts: [{ geometry, material: set }], dist }]. Shadow lists use the LOD per cascade (near 9 m, mid 30 m, far 90 m).
+`engine.scatter.add({ name, instances, radius, height, lods, fade, shadow: { lods: [1,2,2] }, probe: { lod, dist }, cap })` draws many instances with LOD cross fades. instances = Float32Array with 8 numbers each: x, y, z, scale, yaw, leanX, leanZ, seed. lods = [{ parts: [{ geometry, material: set }], dist }]. Shadow lists use the LOD per cascade (near 9 m, mid 30 m, far 90 m). All lists of one pass share one instance buffer (`src/core/pool.js`) that is uploaded once, because hundreds of small uploads between the draw calls stall the graphics card. `grove: true` marks extra undergrowth that only ultra and max draw.
 
 `src/core/bake.js`: bakeMaterial, prepareForBake, bakeArray, bakeCamera, BAKE_GLSL. Model real geometry (leaves, twigs, bark, needles), photograph it into texture arrays (albedo + coverage, normal + height + ao). This is how all textures are made: no flat painted noise where real shapes are visible in the reference.
 
 `dev/lab.js` createLab() gives you a lane through stand-in forest with the right light, weather (`w=bedeckt|golden|nebel|regen|nacht`), shots road, low, side, far, down plus your own, and window.bench() for triangle counts and GPU ms per pass.
 
-Budgets for the whole picture at quality "high": main view at most 1.6 M triangles, shadows at most 1.0 M per frame on average.
+Quality levels live in `QUALITY` in `src/core/engine.js`: low, medium, high, ultra, max. Budgets for the main view: 1.6 M triangles at "high", 5 M at "max". Shadows stay below 1.0 M per frame on average.
 
 ## World layout data (src/world/layout.js)
 createLayout(seed) -> heights 1025x1025 (1 m), heightAt, roads, masks roadmap and groundmap 2048x2048 RGBA8 covering the 1024 m world (roadmap: lane core, lane edge and gravel shoulder, wheel ruts, encoded distance to the lane; groundmap: litter, moss and grass, rock, wetness), placements, props, colliders. The GPU ground texture has 0.5 m spacing (2049x2049) and is what `groundHeight()` reads.

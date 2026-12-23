@@ -20,8 +20,11 @@ export const G = {
   uGroundTex: v(null), uGroundRect: v(new THREE.Vector4(-512, -512, 1024, 1024)),
   // shadows
   uShadowTex: v(null), uShadowMat: v(Array.from({ length: MAX_CASCADES }, () => new THREE.Matrix4())),
+  uShadowPx: v(new THREE.Vector4(3072, 2048, 2048, 1024)), // texels: atlas, side of the fine map, side of the coarse maps
   uShadowInfo: v(Array.from({ length: MAX_CASCADES }, () => new THREE.Vector4())), // xy atlas offset, z texel world size, w depth range
   uSunSoft: v(0.05),                      // penumbra radius in metres
+  uMip: v(0),                             // textures are read this many mip levels sharper when the picture is put together from several frames
+  uTaps: v(6),                            // shadow samples per pixel
   uAO: v(null), uAOStrength: v(1),
   // the car darkens the ground below it (soft box occluder)
   uCarInv: v(new THREE.Matrix4()), uCarOn: v(0), uSight: v(new THREE.Vector4()),
